@@ -146,7 +146,7 @@ export default async function BudgetCategoryPage(props: {
                     {t.vendorName && t.description ? ` · ${t.description}` : ""}
                   </div>
                 </div>
-                <div className={`text-sm font-semibold ${amountClass(t.amount)}`}>
+                <div className={`text-sm font-semibold whitespace-nowrap shrink-0 ${amountClass(t.amount)}`}>
                   {formatMoney(t.amount, t.accountCurrency, { sign: true })}
                 </div>
               </Link>
