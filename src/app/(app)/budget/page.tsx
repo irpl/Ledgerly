@@ -162,7 +162,7 @@ export default async function BudgetPage(props: {
           </div>
         </div>
         <div className="card p-0! overflow-hidden">
-          <BudgetActualTable rows={actualRows} currency={REPORTING_CURRENCY} />
+          <BudgetActualTable rows={actualRows} currency={REPORTING_CURRENCY} period={selectedMonth} />
         </div>
       </section>
 
