@@ -25,6 +25,7 @@ export function toTransactionDTO(t: TransactionWithRelations): TransactionDTO {
     source: t.source as TransactionDTO["source"],
     status: t.status as TransactionDTO["status"],
     transferGroupId: t.transferGroupId,
+    loanSourceId: t.loanSourceId,
   };
 }
 

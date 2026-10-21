@@ -148,5 +148,7 @@ export function transactionView(t: TransactionWithRelations) {
     status: t.status,
     /** Set on both legs of a transfer; the legs are edited and deleted together. */
     transferGroupId: t.transferGroupId,
+    /** Set on a loan payment mirrored from this budget-line transaction; edit the source instead. */
+    loanSourceId: t.loanSourceId,
   };
 }

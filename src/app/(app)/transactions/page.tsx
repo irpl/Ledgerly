@@ -118,7 +118,7 @@ export default async function TransactionsPage(props: {
                         {t.vendorName ?? t.description ?? "—"}
                         {t.transferGroupId && (
                           <span className="ml-2 rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-secondary">
-                            Transfer
+                            {t.loanSourceId ? "Loan payment" : "Transfer"}
                           </span>
                         )}
                         {t.status === "pending_review" && (

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Pencil, Trash2, Plus } from "lucide-react";
+import { Pencil, Trash2, Plus, Landmark } from "lucide-react";
 import type { AccountDTO } from "@/lib/account-shared";
 import type { CategoryDTO } from "@/lib/category-shared";
 import type {
@@ -26,7 +26,23 @@ type LineFormValues = {
   frequency: FrequencyValue;
   paymentMethod: PaymentMethodValue;
   fundingAccountId: string;
+  /** "" when the line does not pay down a loan. */
+  loanAccountId: string;
+  countPast: boolean;
 };
+
+function lineBody(values: LineFormValues) {
+  return {
+    name: values.name,
+    categoryId: values.categoryId,
+    amount: parseFloat(values.amountStr),
+    frequency: values.frequency,
+    paymentMethod: values.paymentMethod,
+    fundingAccountId: values.fundingAccountId,
+    loanAccountId: values.loanAccountId || null,
+    countPast: values.countPast,
+  };
+}
 
 function LineForm({
   categories,
@@ -56,6 +72,7 @@ function LineForm({
     !Number.isNaN(amount) && amount > 0
       ? normalizedMonthly(majorToMinor(amount), values.frequency)
       : null;
+  const loans = accounts.filter((a) => a.type === "loan");
 
   return (
     <form
@@ -153,6 +170,41 @@ function LineForm({
           ))}
         </select>
       </div>
+      {loans.length > 0 && (
+        <div className="col-span-2 md:col-span-3 grid gap-2 md:grid-cols-3 md:items-end">
+          <div>
+            <label className="label">Pays down loan</label>
+            <select
+              value={values.loanAccountId}
+              onChange={(e) => set("loanAccountId", e.target.value)}
+              className="input"
+            >
+              <option value="">No loan</option>
+              {loans.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} ({a.currency})
+                </option>
+              ))}
+            </select>
+          </div>
+          {values.loanAccountId && (
+            <label className="md:col-span-2 flex items-start gap-2 text-sm cursor-pointer py-2">
+              <input
+                type="checkbox"
+                checked={values.countPast}
+                onChange={(e) => set("countPast", e.target.checked)}
+                className="mt-0.5 h-4 w-4 cursor-pointer accent-primary"
+              />
+              <span>
+                Also count past transactions in this category toward the loan
+                <span className="block text-xs text-muted">
+                  Unticked, only transactions dated from the day you link it count.
+                </span>
+              </span>
+            </label>
+          )}
+        </div>
+      )}
       <div className="col-span-2 md:col-span-3 flex items-center gap-3">
         <button type="submit" disabled={busy} className="btn-primary">
           {submitLabel}
@@ -199,14 +251,7 @@ function BudgetLineRow({
     const res = await fetch(`/api/budget-lines/${line.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: values.name,
-        categoryId: values.categoryId,
-        amount: parseFloat(values.amountStr),
-        frequency: values.frequency,
-        paymentMethod: values.paymentMethod,
-        fundingAccountId: values.fundingAccountId,
-      }),
+      body: JSON.stringify(lineBody(values)),
     });
     setBusy(false);
     if (!res.ok) {
@@ -251,6 +296,8 @@ function BudgetLineRow({
               frequency: line.frequency,
               paymentMethod: line.paymentMethod,
               fundingAccountId: line.fundingAccountId,
+              loanAccountId: line.loanAccountId ?? "",
+              countPast: line.loanCountsPast,
             }}
             submitLabel="Save"
             busy={busy}
@@ -304,6 +351,12 @@ function BudgetLineRow({
         {!line.active && (
           <span className="ml-2 text-xs rounded bg-surface-raised px-1.5 py-0.5 text-muted">
             paused
+          </span>
+        )}
+        {line.loanAccountName && (
+          <span className="mt-1 flex items-center gap-1 text-xs text-secondary">
+            <Landmark size={12} aria-hidden />
+            Pays down {line.loanAccountName}
           </span>
         )}
         <div className="lg:hidden mt-1 text-xs text-muted">
@@ -466,14 +519,7 @@ export function BudgetManager({
     const res = await fetch("/api/budget-lines", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: values.name,
-        categoryId: values.categoryId,
-        amount: parseFloat(values.amountStr),
-        frequency: values.frequency,
-        paymentMethod: values.paymentMethod,
-        fundingAccountId: values.fundingAccountId,
-      }),
+      body: JSON.stringify(lineBody(values)),
     });
     setBusy(false);
     if (!res.ok) {
@@ -531,6 +577,8 @@ export function BudgetManager({
                 frequency: "monthly",
                 paymentMethod: "cash",
                 fundingAccountId: accounts[0]?.id ?? "",
+                loanAccountId: "",
+                countPast: false,
               }}
               submitLabel="Add line"
               busy={busy}

@@ -16,6 +16,10 @@ import {
   toMinor,
   transactionView,
 } from "@/lib/mcp/shared";
+import { removeLoanPayment, syncLoanPayment } from "@/lib/loan-links";
+
+const LOAN_MIRROR_ERROR =
+  "This is a loan payment mirrored from a budget-line transaction (see loanSourceId). Edit or delete that transaction instead.";
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -229,6 +233,7 @@ export const createTransaction = defineTool({
       });
     });
     await recomputeBalance(args.accountId);
+    await syncLoanPayment(created.id);
     return { transaction: transactionView(created) };
   },
 });
@@ -257,6 +262,7 @@ export const updateTransaction = defineTool({
       where: { id: args.transactionId, account: { userId: ctx.userId } },
     });
     if (!existing) throw new ToolError(`No transaction with id "${args.transactionId}".`);
+    if (existing.loanSourceId) throw new ToolError(LOAN_MIRROR_ERROR);
     if (existing.transferGroupId) {
       throw new ToolError(
         "This is one leg of a transfer. Delete the transfer with delete_transaction and create it again."
@@ -297,6 +303,7 @@ export const updateTransaction = defineTool({
 
     await recomputeBalance(updated.accountId);
     if (existing.accountId !== updated.accountId) await recomputeBalance(existing.accountId);
+    await syncLoanPayment(updated.id);
     return { transaction: transactionView(updated) };
   },
 });
@@ -316,6 +323,7 @@ export const deleteTransaction = defineTool({
       where: { id: args.transactionId, account: { userId: ctx.userId } },
     });
     if (!existing) throw new ToolError(`No transaction with id "${args.transactionId}".`);
+    if (existing.loanSourceId) throw new ToolError(LOAN_MIRROR_ERROR);
 
     if (existing.transferGroupId) {
       const legs = await prisma.transaction.findMany({
@@ -331,6 +339,7 @@ export const deleteTransaction = defineTool({
       return { deleted: true, deletedLegs: legs.length, transferGroupId: existing.transferGroupId };
     }
 
+    await removeLoanPayment(existing.id);
     await prisma.transaction.delete({ where: { id: existing.id } });
     if (existing.rawEmailId) {
       await prisma.rawEmail.update({
@@ -495,6 +504,7 @@ export const confirmTransaction = defineTool({
       include: TRANSACTION_INCLUDE,
     });
     await recomputeBalance(existing.accountId);
+    await syncLoanPayment(existing.id);
     return { transaction: transactionView(updated) };
   },
 });

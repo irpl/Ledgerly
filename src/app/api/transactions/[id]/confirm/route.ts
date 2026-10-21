@@ -3,6 +3,7 @@ import { getUserId } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { recomputeBalance } from "@/lib/accounts";
 import { toTransactionDTO } from "@/lib/transactions";
+import { syncLoanPayment } from "@/lib/loan-links";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -26,5 +27,6 @@ export async function POST(_req: NextRequest, { params }: Params) {
     include: { account: true, category: true, vendor: true },
   });
   await recomputeBalance(existing.accountId);
+  await syncLoanPayment(id);
   return NextResponse.json({ transaction: toTransactionDTO(updated) });
 }

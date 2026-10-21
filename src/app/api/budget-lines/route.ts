@@ -3,11 +3,10 @@ import { getUserId } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { budgetLineInput } from "@/lib/validation";
 import { normalizedMonthly } from "@/lib/budget-shared";
-import { toBudgetLineDTO } from "@/lib/budget";
+import { BUDGET_LINE_INCLUDE as INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { majorToMinor } from "@/lib/money";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
-
-const INCLUDE = { category: true, fundingAccount: true } as const;
+import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 
 export async function GET() {
   const userId = await getUserId();
@@ -39,6 +38,9 @@ export async function POST(req: NextRequest) {
   ) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+  const loanAccountId = data.loanAccountId ?? null;
+  const conflict = await loanLinkConflict(userId, { categoryId: data.categoryId, loanAccountId });
+  if (conflict) return NextResponse.json({ error: conflict }, { status: 400 });
   const amountMinor = majorToMinor(data.amount);
 
   const line = await prisma.budgetLine.create({
@@ -52,8 +54,11 @@ export async function POST(req: NextRequest) {
       fundingAccountId: data.fundingAccountId,
       normalizedMonthly: BigInt(normalizedMonthly(amountMinor, data.frequency)),
       active: data.active ?? true,
+      loanAccountId,
+      loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, data.countPast),
     },
     include: INCLUDE,
   });
+  if (loanAccountId) await resyncLoanCategories(userId, [line.categoryId]);
   return NextResponse.json({ budgetLine: toBudgetLineDTO(line) }, { status: 201 });
 }

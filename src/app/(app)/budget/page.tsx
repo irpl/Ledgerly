@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { toBudgetLineDTO } from "@/lib/budget";
+import { BUDGET_LINE_INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { toAccountDTO } from "@/lib/accounts";
 import type { CategoryDTO, CategoryKindValue } from "@/lib/category-shared";
 import type { IncomePlanDTO } from "@/lib/budget-shared";
@@ -41,7 +41,7 @@ export default async function BudgetPage(props: {
   const [lines, incomeRows, categories, accounts] = await Promise.all([
     prisma.budgetLine.findMany({
       where: { userId },
-      include: { category: true, fundingAccount: true },
+      include: BUDGET_LINE_INCLUDE,
       orderBy: [{ active: "desc" }, { name: "asc" }],
     }),
     prisma.incomePlan.findMany({ where: { userId }, orderBy: { label: "asc" } }),

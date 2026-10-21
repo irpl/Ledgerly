@@ -2,8 +2,14 @@
 import type { Prisma } from "@/generated/prisma/client";
 import type { BudgetLineDTO, FrequencyValue, PaymentMethodValue } from "@/lib/budget-shared";
 
+export const BUDGET_LINE_INCLUDE = {
+  category: true,
+  fundingAccount: true,
+  loanAccount: true,
+} as const;
+
 type BudgetLineWithRelations = Prisma.BudgetLineGetPayload<{
-  include: { category: true; fundingAccount: true };
+  include: typeof BUDGET_LINE_INCLUDE;
 }>;
 
 export function toBudgetLineDTO(line: BudgetLineWithRelations): BudgetLineDTO {
@@ -20,5 +26,8 @@ export function toBudgetLineDTO(line: BudgetLineWithRelations): BudgetLineDTO {
     fundingAccountCurrency: line.fundingAccount.currency,
     normalizedMonthly: Number(line.normalizedMonthly),
     active: line.active,
+    loanAccountId: line.loanAccountId,
+    loanAccountName: line.loanAccount?.name ?? null,
+    loanCountsPast: line.loanAccountId !== null && line.loanLinkedFrom === null,
   };
 }

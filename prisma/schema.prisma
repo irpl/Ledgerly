@@ -110,10 +110,12 @@ model Account {
   archived       Boolean     @default(false)
   createdAt      DateTime    @default(now())
 
-  loanDetails  LoanDetails?
-  transactions Transaction[]
-  budgetLines  BudgetLine[]
-  parserRules  ParserRule[]
+  loanDetails     LoanDetails?
+  transactions    Transaction[]
+  budgetLines     BudgetLine[]  @relation("BudgetLineFunding")
+  // Budget lines whose spending pays this loan down (see src/lib/loan-links.ts).
+  loanBudgetLines BudgetLine[]  @relation("BudgetLineLoan")
+  parserRules     ParserRule[]
 
   @@index([userId])
 }
@@ -232,6 +234,11 @@ model Transaction {
   rawEmailId      String?           @unique
   rawEmail        RawEmail?         @relation(fields: [rawEmailId], references: [id], onDelete: SetNull)
   transferGroupId String?
+  // Set on the payment a loan-linked budget line mirrors onto its loan; points at
+  // the spending transaction it came from and is deleted with it.
+  loanSourceId    String?           @unique
+  loanSource      Transaction?      @relation("LoanPayment", fields: [loanSourceId], references: [id], onDelete: Cascade)
+  loanPayment     Transaction?      @relation("LoanPayment")
   createdAt       DateTime          @default(now())
 
   @@index([accountId, occurredAt])
@@ -267,9 +274,14 @@ model BudgetLine {
   frequency         BudgetFrequency
   paymentMethod     PaymentMethod
   fundingAccountId  String
-  fundingAccount    Account         @relation(fields: [fundingAccountId], references: [id], onDelete: Restrict)
+  fundingAccount    Account         @relation("BudgetLineFunding", fields: [fundingAccountId], references: [id], onDelete: Restrict)
   normalizedMonthly BigInt // round(amount * occurrencesPerYear / 12)
   active            Boolean         @default(true)
+  // Confirmed spending in this line's category also pays down this loan.
+  loanAccountId     String?
+  loanAccount       Account?        @relation("BudgetLineLoan", fields: [loanAccountId], references: [id], onDelete: SetNull)
+  // Spending dated before this does not count; null counts every transaction.
+  loanLinkedFrom    DateTime?
 
   @@index([userId])
 }

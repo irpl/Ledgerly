@@ -5,6 +5,7 @@ import { transactionInput } from "@/lib/validation";
 import { toTransactionDTO, upsertVendor, signedMinorAmount } from "@/lib/transactions";
 import { recomputeBalance } from "@/lib/accounts";
 import { ownsCategory } from "@/lib/ownership";
+import { syncLoanPayment } from "@/lib/loan-links";
 
 const INCLUDE = { account: true, category: true, vendor: true } as const;
 
@@ -83,6 +84,7 @@ export async function POST(req: NextRequest) {
     });
   });
   await recomputeBalance(data.accountId);
+  await syncLoanPayment(created.id);
 
   return NextResponse.json({ transaction: toTransactionDTO(created) }, { status: 201 });
 }

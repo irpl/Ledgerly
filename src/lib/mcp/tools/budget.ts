@@ -2,7 +2,8 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { FREQUENCIES, PAYMENT_METHODS, normalizedMonthly } from "@/lib/budget-shared";
-import { toBudgetLineDTO } from "@/lib/budget";
+import { BUDGET_LINE_INCLUDE as BUDGET_INCLUDE, toBudgetLineDTO } from "@/lib/budget";
+import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 import { budgetVsActual } from "@/lib/analytics";
 import { minorToMajor, majorToMinor } from "@/lib/money";
 import {
@@ -14,8 +15,6 @@ import { defineTool, ToolError } from "@/lib/mcp/types";
 import { requireAccount, requireBudgetStartDay, requireCategory, toMinor } from "@/lib/mcp/shared";
 
 const REPORTING_CURRENCY = process.env.REPORTING_CURRENCY ?? "JMD";
-
-const BUDGET_INCLUDE = { category: true, fundingAccount: true } as const;
 
 function budgetLineView(line: Parameters<typeof toBudgetLineDTO>[0]) {
   const dto = toBudgetLineDTO(line);
@@ -34,6 +33,11 @@ function budgetLineView(line: Parameters<typeof toBudgetLineDTO>[0]) {
     /** amount × occurrences per year ÷ 12 — what the line really costs each month. */
     monthlyEquivalent: minorToMajor(dto.normalizedMonthly),
     active: dto.active,
+    /** Loan this line pays down: confirmed spending in its category is mirrored as a payment onto it. */
+    loanAccountId: dto.loanAccountId,
+    loanAccount: dto.loanAccountName,
+    /** Whether transactions from before the link was made count toward the loan too. */
+    loanCountsPast: dto.loanCountsPast,
   };
 }
 
@@ -102,10 +106,25 @@ export const createBudgetLine = defineTool({
     paymentMethod: z.enum(PAYMENT_METHODS),
     fundingAccountId: z.string(),
     active: z.boolean().default(true),
+    loanAccountId: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "A loan account this line pays down. Confirmed spending in the line's category is then mirrored onto " +
+          "the loan as a payment. The line must be the only one using its category. null removes the link."
+      ),
+    countPastTransactions: z
+      .boolean()
+      .optional()
+      .describe("With loanAccountId: also count transactions recorded before the link was made."),
   }),
   handler: async (args, ctx) => {
     await requireCategory(ctx, args.categoryId);
     await requireAccount(ctx, args.fundingAccountId);
+    const loanAccountId = args.loanAccountId ?? null;
+    const conflict = await loanLinkConflict(ctx.userId, { categoryId: args.categoryId, loanAccountId });
+    if (conflict) throw new ToolError(conflict);
     const amountMinor = majorToMinor(args.amount);
 
     const line = await prisma.budgetLine.create({
@@ -119,9 +138,12 @@ export const createBudgetLine = defineTool({
         fundingAccountId: args.fundingAccountId,
         normalizedMonthly: BigInt(normalizedMonthly(amountMinor, args.frequency)),
         active: args.active,
+        loanAccountId,
+        loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, args.countPastTransactions),
       },
       include: BUDGET_INCLUDE,
     });
+    if (loanAccountId) await resyncLoanCategories(ctx.userId, [line.categoryId]);
     return { budgetLine: budgetLineView(line) };
   },
 });
@@ -142,6 +164,18 @@ export const updateBudgetLine = defineTool({
     paymentMethod: z.enum(PAYMENT_METHODS).optional(),
     fundingAccountId: z.string().optional(),
     active: z.boolean().optional(),
+    loanAccountId: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "A loan account this line pays down. Confirmed spending in the line's category is then mirrored onto " +
+          "the loan as a payment. The line must be the only one using its category. null removes the link."
+      ),
+    countPastTransactions: z
+      .boolean()
+      .optional()
+      .describe("With loanAccountId: also count transactions recorded before the link was made."),
   }),
   handler: async (args, ctx) => {
     const existing = await prisma.budgetLine.findFirst({
@@ -150,6 +184,15 @@ export const updateBudgetLine = defineTool({
     if (!existing) throw new ToolError(`No budget line with id "${args.budgetLineId}".`);
     if (args.categoryId) await requireCategory(ctx, args.categoryId);
     if (args.fundingAccountId) await requireAccount(ctx, args.fundingAccountId);
+    const nextCategoryId = args.categoryId ?? existing.categoryId;
+    const nextLoanAccountId =
+      args.loanAccountId !== undefined ? args.loanAccountId : existing.loanAccountId;
+    const conflict = await loanLinkConflict(ctx.userId, {
+      id: existing.id,
+      categoryId: nextCategoryId,
+      loanAccountId: nextLoanAccountId,
+    });
+    if (conflict) throw new ToolError(conflict);
 
     const nextAmount =
       args.amount !== undefined ? majorToMinor(args.amount) : Number(existing.amount);
@@ -166,9 +209,14 @@ export const updateBudgetLine = defineTool({
         fundingAccountId: args.fundingAccountId,
         normalizedMonthly: BigInt(normalizedMonthly(nextAmount, nextFrequency)),
         active: args.active,
+        loanAccountId: nextLoanAccountId,
+        loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, args.countPastTransactions),
       },
       include: BUDGET_INCLUDE,
     });
+    if (existing.loanAccountId || nextLoanAccountId) {
+      await resyncLoanCategories(ctx.userId, [existing.categoryId, nextCategoryId]);
+    }
     return { budgetLine: budgetLineView(line) };
   },
 });
@@ -188,6 +236,7 @@ export const deleteBudgetLine = defineTool({
     });
     if (!existing) throw new ToolError(`No budget line with id "${args.budgetLineId}".`);
     await prisma.budgetLine.delete({ where: { id: existing.id } });
+    if (existing.loanAccountId) await resyncLoanCategories(ctx.userId, [existing.categoryId]);
     return { deleted: true, name: existing.name };
   },
 });

@@ -92,6 +92,8 @@ export const budgetLineInput = z.object({
   paymentMethod: z.enum(PAYMENT_METHODS),
   fundingAccountId: z.string().min(1),
   active: z.boolean().optional(),
+  loanAccountId: z.string().min(1).nullable().optional(),
+  countPast: z.boolean().optional(),
 });
 
 export type BudgetLineInput = z.infer<typeof budgetLineInput>;

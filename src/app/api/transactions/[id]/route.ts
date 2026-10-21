@@ -5,6 +5,7 @@ import { transactionInput } from "@/lib/validation";
 import { toTransactionDTO, upsertVendor, signedMinorAmount } from "@/lib/transactions";
 import { recomputeBalance } from "@/lib/accounts";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
+import { removeLoanPayment, syncLoanPayment } from "@/lib/loan-links";
 
 const INCLUDE = { account: true, category: true, vendor: true } as const;
 
@@ -32,6 +33,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     where: { id, account: { userId } },
   });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (existing.loanSourceId) {
+    return NextResponse.json(
+      { error: "This loan payment follows the transaction it came from. Change that one instead." },
+      { status: 409 }
+    );
+  }
   if (existing.transferGroupId) {
     return NextResponse.json(
       { error: "Transfer legs cannot be edited. Delete the transfer and recreate it." },
@@ -80,6 +87,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (existing.accountId !== data.accountId) {
     await recomputeBalance(existing.accountId);
   }
+  await syncLoanPayment(id);
 
   return NextResponse.json({ transaction: toTransactionDTO(updated) });
 }
@@ -93,6 +101,12 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     where: { id, account: { userId } },
   });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (existing.loanSourceId) {
+    return NextResponse.json(
+      { error: "This loan payment follows the transaction it came from. Change that one instead." },
+      { status: 409 }
+    );
+  }
 
   if (existing.transferGroupId) {
     // Deleting a transfer removes both legs so the pair never dangles.
@@ -109,6 +123,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ ok: true, deletedGroup: true });
   }
 
+  await removeLoanPayment(id);
   await prisma.transaction.delete({ where: { id } });
   if (existing.rawEmailId) {
     // Discarding an email-sourced transaction: keep the email but mark it

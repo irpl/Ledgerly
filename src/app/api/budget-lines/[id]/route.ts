@@ -3,11 +3,10 @@ import { getUserId } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
 import { budgetLineInput } from "@/lib/validation";
 import { normalizedMonthly } from "@/lib/budget-shared";
-import { toBudgetLineDTO } from "@/lib/budget";
+import { BUDGET_LINE_INCLUDE as INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { majorToMinor } from "@/lib/money";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
-
-const INCLUDE = { category: true, fundingAccount: true } as const;
+import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -33,6 +32,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   ) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+  const nextCategoryId = data.categoryId ?? existing.categoryId;
+  const nextLoanAccountId =
+    data.loanAccountId !== undefined ? data.loanAccountId : existing.loanAccountId;
+  const conflict = await loanLinkConflict(userId, {
+    id,
+    categoryId: nextCategoryId,
+    loanAccountId: nextLoanAccountId,
+  });
+  if (conflict) return NextResponse.json({ error: conflict }, { status: 400 });
 
   // Editing amount or frequency recomputes the derived monthly figure.
   const nextAmount =
@@ -51,9 +59,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       fundingAccountId: data.fundingAccountId,
       normalizedMonthly: BigInt(normalizedMonthly(nextAmount, nextFrequency)),
       active: data.active,
+      loanAccountId: nextLoanAccountId,
+      loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, data.countPast),
     },
     include: INCLUDE,
   });
+  if (existing.loanAccountId || nextLoanAccountId) {
+    await resyncLoanCategories(userId, [existing.categoryId, nextCategoryId]);
+  }
   return NextResponse.json({ budgetLine: toBudgetLineDTO(line) });
 }
 
@@ -66,5 +79,6 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   await prisma.budgetLine.delete({ where: { id } });
+  if (existing.loanAccountId) await resyncLoanCategories(userId, [existing.categoryId]);
   return NextResponse.json({ ok: true });
 }

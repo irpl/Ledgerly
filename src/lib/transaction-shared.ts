@@ -16,6 +16,8 @@ export type TransactionDTO = {
   source: "manual" | "email";
   status: "confirmed" | "pending_review";
   transferGroupId: string | null;
+  /** Set on a loan payment mirrored from a loan-linked budget line's transaction. */
+  loanSourceId: string | null;
 };
 
 export type VendorSuggestion = {

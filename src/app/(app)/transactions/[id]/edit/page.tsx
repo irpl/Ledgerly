@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/current-user";
@@ -42,6 +43,45 @@ export default async function EditTransactionPage(props: {
     icon: c.icon,
     isDefault: c.isDefault,
   }));
+
+  if (transaction.loanSourceId) {
+    const source = await prisma.transaction.findUnique({
+      where: { id: transaction.loanSourceId },
+      include: { account: true, category: true },
+    });
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl font-bold">Loan payment</h1>
+        <div className="card max-w-lg space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-medium">{transaction.account.name}</div>
+              <div className="text-xs text-muted">
+                {localDate(transaction.occurredAt)}
+                {transaction.description ? ` · ${transaction.description}` : ""}
+              </div>
+            </div>
+            <div className={`text-sm font-semibold ${amountClass(Number(transaction.amount))}`}>
+              {formatMoney(Number(transaction.amount), transaction.account.currency, { sign: true })}
+            </div>
+          </div>
+          <p className="text-xs text-muted">
+            This payment was added because its budget line pays down this loan. It follows the
+            transaction it came from: edit or delete that one to change it.
+          </p>
+          {source && (
+            <Link
+              href={`/transactions/${source.id}/edit`}
+              className="btn-ghost w-fit"
+            >
+              Open {source.account.name}
+              {source.category ? ` · ${source.category.name}` : ""} transaction
+            </Link>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (transaction.transferGroupId) {
     const legs = await prisma.transaction.findMany({

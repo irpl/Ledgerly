@@ -53,6 +53,11 @@ export type BudgetLineDTO = {
   fundingAccountCurrency: string;
   normalizedMonthly: number; // minor units
   active: boolean;
+  /** Loan this line's spending pays down, if any. */
+  loanAccountId: string | null;
+  loanAccountName: string | null;
+  /** True when transactions from before the link was made count too. */
+  loanCountsPast: boolean;
 };
 
 export type IncomePlanDTO = {
