@@ -129,6 +129,26 @@ describe("loan-linked budget lines", () => {
     expect(await loanBalance(loan.id)).toBe(-100_000_000n);
   });
 
+  it("makes no new payments while the line is paused and catches up on resume", async () => {
+    const { user, checking, loan, category, line } = await setup();
+    const before = await spend(checking.id, category.id, -4_500_000n);
+    await syncLoanPayment(before.id);
+
+    await prisma.budgetLine.update({ where: { id: line.id }, data: { active: false } });
+    await resyncLoanCategories(user.id, [category.id]);
+    // The payment made before the pause stays.
+    expect(await loanBalance(loan.id)).toBe(-95_500_000n);
+
+    const during = await spend(checking.id, category.id, -1_000_000n);
+    await syncLoanPayment(during.id);
+    expect(await prisma.transaction.count({ where: { loanSourceId: during.id } })).toBe(0);
+    expect(await loanBalance(loan.id)).toBe(-95_500_000n);
+
+    await prisma.budgetLine.update({ where: { id: line.id }, data: { active: true } });
+    await resyncLoanCategories(user.id, [category.id]);
+    expect(await loanBalance(loan.id)).toBe(-94_500_000n);
+  });
+
   it("only counts transactions from the link date unless past ones are included", async () => {
     const { user, checking, loan, category, line } = await setup({ countPast: false });
     const lastMonth = new Date(startOfToday().getTime() - 30 * 86_400_000);

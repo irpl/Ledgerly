@@ -47,7 +47,10 @@ export async function syncLoanPayment(sourceId: string): Promise<void> {
     loan !== null &&
     loan.id !== source.accountId &&
     loan.currency === source.account.currency &&
-    (line.loanLinkedFrom === null || source.occurredAt >= line.loanLinkedFrom);
+    (line.loanLinkedFrom === null || source.occurredAt >= line.loanLinkedFrom) &&
+    // A paused line makes no new payments but keeps the ones it already made;
+    // resuming it re-syncs the category, so spending from the pause then counts.
+    (line.active || existing !== null);
 
   if (qualifies) {
     const data = {
