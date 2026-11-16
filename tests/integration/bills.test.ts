@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
-import { getBills, billsDueCount, isDueDateOf } from "@/lib/bills";
+import { getBills, billsDueCount, isDueDateOf, billFieldChanges } from "@/lib/bills";
 import { isoToDateColumn } from "@/lib/bills-shared";
 
 describe("bill reminders", () => {
@@ -151,5 +151,52 @@ describe("bill reminders", () => {
     expect(isDueDateOf(line, "2027-01-25")).toBe(true);
     expect(isDueDateOf(line, "2026-11-26")).toBe(false);
     expect(isDueDateOf(line, "2026-10-25")).toBe(false);
+  });
+  it("gives a payment to the bill with the longest matching name only", async () => {
+    const { user, checking, utilities } = await setup();
+    const solar = await prisma.budgetLine.create({
+      data: {
+        userId: user.id,
+        name: "Solar lease",
+        categoryId: utilities.id,
+        amount: 500_000n,
+        frequency: "monthly",
+        paymentMethod: "cash",
+        fundingAccountId: checking.id,
+        normalizedMonthly: 500_000n,
+        dueDate: isoToDateColumn("2026-11-25"),
+        billMatch: "JPS Solar",
+      },
+    });
+    await pay(checking.id, "2026-11-20", { description: "JPS SOLAR LEASE" });
+    const bills = await getBills(user.id, "2026-11-23");
+    expect(bills.find((b) => b.budgetLineId === solar.id)!.due).toEqual([]);
+    expect(bills.find((b) => b.name === "Electricity")!.due).toHaveLength(1);
+  });
+
+  it("drops manual ticks when the schedule changes, and clears the match with the date", async () => {
+    const { line } = await setup();
+    await prisma.billMark.create({
+      data: { budgetLineId: line.id, dueDate: isoToDateColumn("2026-11-25") },
+    });
+    // Same date and frequency: ticks kept.
+    await billFieldChanges(line, { dueDate: isoToDateColumn("2026-11-25"), frequency: "monthly" });
+    expect(await prisma.billMark.count({ where: { budgetLineId: line.id } })).toBe(1);
+    // New due date: ticks gone.
+    await billFieldChanges(line, { dueDate: isoToDateColumn("2026-11-28") });
+    expect(await prisma.billMark.count({ where: { budgetLineId: line.id } })).toBe(0);
+    expect(await billFieldChanges(line, { dueDate: null })).toEqual({ dueDate: null, billMatch: null });
+  });
+
+  it("caps the listed dates but still counts them all", async () => {
+    const { user, line } = await setup();
+    await prisma.budgetLine.update({
+      where: { id: line.id },
+      data: { dueDate: isoToDateColumn("2020-01-25"), frequency: "weekly" },
+    });
+    const bill = await electricity(user.id, "2026-11-23");
+    expect(bill.due).toHaveLength(24);
+    expect(bill.dueCount).toBeGreaterThan(300);
+    expect(bill.due[bill.due.length - 1].date > "2026-11-01").toBe(true);
   });
 });

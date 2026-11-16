@@ -87,3 +87,22 @@ describe("budgetLineInput", () => {
     }
   });
 });
+
+describe("budget line due date", () => {
+  const base = {
+    name: "Electricity",
+    categoryId: "c",
+    amount: 12000,
+    frequency: "monthly",
+    paymentMethod: "cash",
+    fundingAccountId: "a",
+  };
+  it("accepts a real date and rejects typos", async () => {
+    const { budgetLineInput } = await import("@/lib/validation");
+    expect(budgetLineInput.safeParse({ ...base, dueDate: "2026-11-25" }).success).toBe(true);
+    expect(budgetLineInput.safeParse({ ...base, dueDate: "0026-11-25" }).success).toBe(false);
+    expect(budgetLineInput.safeParse({ ...base, dueDate: "2026-02-30" }).success).toBe(false);
+    expect(budgetLineInput.partial().parse({ billMatch: "" }).billMatch).toBeNull();
+    expect(budgetLineInput.partial().parse({}).billMatch).toBeUndefined();
+  });
+});

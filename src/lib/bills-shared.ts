@@ -8,6 +8,13 @@
 // local calendar day before passing it in.
 import type { FrequencyValue } from "@/lib/budget-shared";
 
+/** Due dates outside this range are typos (a two-digit year gives 0026). */
+export const MIN_DUE_DATE = "2000-01-01";
+export const MAX_DUE_DATE = "2099-12-31";
+
+/** At most this many unpaid dates are listed per bill; older ones are summarised by count. */
+export const MAX_DUE_LISTED = 24;
+
 /** Days before a due date that a bill starts showing as due. */
 export const BILL_LEAD_DAYS = 3;
 
@@ -176,15 +183,18 @@ export type BillDTO = {
   billMatch: string | null;
   /** "YYYY-MM-DD" */
   nextUnpaid: string;
+  /** Unpaid dates needing attention, oldest first (capped at MAX_DUE_LISTED, newest kept). */
   due: { date: string; overdue: boolean }[];
+  /** How many unpaid dates need attention in all, including any not listed. */
+  dueCount: number;
   /** The latest due date that is paid, and how. */
   lastPaid: { date: string; byMark: boolean; paidOn: string | null } | null;
 };
 
 /** "2026-11-25" → "Wed 25 Nov" (or "25 Nov 2027" when not this year). */
-export function formatDueDate(iso: string, todayISO?: string): string {
+export function formatDueDate(iso: string, todayISO: string): string {
   const d = new Date(`${iso}T00:00:00Z`);
-  const thisYear = (todayISO ?? new Date().toISOString()).slice(0, 4) === iso.slice(0, 4);
+  const thisYear = todayISO.slice(0, 4) === iso.slice(0, 4);
   return d.toLocaleDateString("en-GB", {
     timeZone: "UTC",
     day: "numeric",

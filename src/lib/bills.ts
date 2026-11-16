@@ -12,6 +12,7 @@ import {
   isoFromDay,
   matchesBill,
   maxPeriodDays,
+  MAX_DUE_LISTED,
   occurrence,
   type BillDTO,
 } from "@/lib/bills-shared";
@@ -57,15 +58,24 @@ export async function getBills(userId: string, todayISO: string = localDate()): 
           },
         });
 
+  // Each payment pays one bill: the line whose match text is longest among those
+  // it contains, so "JPS Solar" wins over "JPS" for a JPS Solar payment.
+  const ownerOf = new Map<string, string>();
+  for (const p of payments) {
+    let best: { id: string; len: number } | null = null;
+    for (const line of lines) {
+      const match = line.billMatch?.trim();
+      if (!match || !matchesBill(match, { vendorName: p.vendor?.name, description: p.description })) continue;
+      if (!best || match.length > best.len) best = { id: line.id, len: match.length };
+    }
+    if (best) ownerOf.set(p.id, best.id);
+  }
+
   const today = dayFromISO(todayISO);
   return lines.map((line) => {
     const frequency = line.frequency as FrequencyValue;
     const match = line.billMatch?.trim() || null;
-    const own = match
-      ? payments.filter((p) =>
-          matchesBill(match, { vendorName: p.vendor?.name, description: p.description })
-        )
-      : [];
+    const own = payments.filter((p) => ownerOf.get(p.id) === line.id);
     const schedule = billSchedule({
       firstDay: dayFromISO(dateColumnToISO(line.dueDate!)),
       frequency,
@@ -86,7 +96,10 @@ export async function getBills(userId: string, todayISO: string = localDate()): 
       frequency,
       billMatch: match,
       nextUnpaid: isoFromDay(schedule.nextUnpaid),
-      due: schedule.due.map((d) => ({ date: isoFromDay(d.day), overdue: d.overdue })),
+      due: schedule.due
+        .slice(-MAX_DUE_LISTED)
+        .map((d) => ({ date: isoFromDay(d.day), overdue: d.overdue })),
+      dueCount: schedule.due.length,
       lastPaid: last
         ? {
             date: isoFromDay(last.day),
@@ -98,10 +111,30 @@ export async function getBills(userId: string, todayISO: string = localDate()): 
   });
 }
 
-/** How many due dates need attention right now (overdue or due within the lead days). */
+/** How many bills need attention right now (any date overdue or due within the lead days). */
 export async function billsDueCount(userId: string): Promise<number> {
   const bills = await getBills(userId);
-  return bills.reduce((n, b) => n + b.due.length, 0);
+  return bills.filter((b) => b.dueCount > 0).length;
+}
+
+/**
+ * Data for a budget-line update that keeps bill fields consistent: a changed
+ * schedule drops the old manual ticks (they belong to dates that no longer
+ * exist and could resurface), and clearing the due date clears the match text.
+ */
+export async function billFieldChanges(
+  existing: { id: string; dueDate: Date | null; frequency: string; billMatch: string | null },
+  next: { dueDate?: Date | null; frequency?: string; billMatch?: string | null }
+): Promise<{ dueDate?: Date | null; billMatch?: string | null }> {
+  const dueDate = next.dueDate === undefined ? existing.dueDate : next.dueDate;
+  const scheduleChanged =
+    (next.dueDate !== undefined && next.dueDate?.getTime() !== existing.dueDate?.getTime()) ||
+    (next.frequency !== undefined && next.frequency !== existing.frequency);
+  if (scheduleChanged) await prisma.billMark.deleteMany({ where: { budgetLineId: existing.id } });
+  return {
+    dueDate: next.dueDate,
+    billMatch: dueDate === null ? null : next.billMatch,
+  };
 }
 
 /** True when `iso` is one of the line's due dates. */

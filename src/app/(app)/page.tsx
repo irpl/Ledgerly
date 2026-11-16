@@ -41,7 +41,7 @@ export default async function DashboardPage(props: {
     prisma.incomePlan.findMany({ where: { userId } }),
     getBills(userId, today),
   ]);
-  const billsDue = bills.reduce((n, b) => n + b.due.length, 0);
+  const billsDue = bills.filter((b) => b.dueCount > 0).length;
 
   const accounts = rows.map(toAccountDTO);
   const netWorth = totalsByCurrency(accounts);

@@ -8,6 +8,7 @@ import { majorToMinor } from "@/lib/money";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
 import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 import { isoToDateColumn } from "@/lib/bills-shared";
+import { billFieldChanges } from "@/lib/bills";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -62,9 +63,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       active: data.active,
       loanAccountId: nextLoanAccountId,
       loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, data.countPast),
-      dueDate:
-        data.dueDate === undefined ? undefined : data.dueDate && isoToDateColumn(data.dueDate),
-      billMatch: data.billMatch,
+      ...(await billFieldChanges(existing, {
+        dueDate: data.dueDate === undefined ? undefined : data.dueDate ? isoToDateColumn(data.dueDate) : null,
+        frequency: data.frequency,
+        billMatch: data.billMatch,
+      })),
     },
     include: INCLUDE,
   });

@@ -52,9 +52,11 @@ function Badge({ count, label, className = "" }: { count?: number; label: string
   return (
     <span
       className={`min-w-[1.25rem] h-5 px-1.5 rounded-full bg-warning text-background text-[11px] font-bold leading-5 text-center ${className}`}
-      aria-label={`${count} ${label}`}
     >
-      {count}
+      <span aria-hidden>{count}</span>
+      <span className="sr-only">
+        , {count} {label}
+      </span>
     </span>
   );
 }
@@ -88,7 +90,7 @@ export function SidebarNav({ version, badges = {} }: { version?: string; badges?
         <Link key={href} href={href} className={sidebarLinkClass(isActive(pathname, href))}>
           <Icon size={18} strokeWidth={2} aria-hidden />
           {label}
-          <Badge count={badges[href]} label="bills due" className="ml-auto" />
+          <Badge count={badges[href]} label={badges[href] === 1 ? "bill due" : "bills due"} className="ml-auto" />
         </Link>
       ))}
       <div className="mt-auto">
@@ -222,7 +224,7 @@ export function BottomNav({ version, badges = {} }: { version?: string; badges?:
             <Icon size={20} strokeWidth={2} aria-hidden />
             <Badge
               count={badges[href]}
-              label="bills due"
+              label={badges[href] === 1 ? "bill due" : "bills due"}
               className="absolute top-1 left-1/2 ml-1.5"
             />
             {label}

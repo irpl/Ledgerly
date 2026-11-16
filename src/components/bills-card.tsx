@@ -12,24 +12,27 @@ type Row = {
   bill: BillDTO;
   /** The due date this row is about. */
   date: string;
-  state: "overdue" | "due" | "paid";
+  state: "overdue" | "due" | "upcoming";
+  /** Further unpaid dates for this bill beyond the one shown. */
+  more: number;
 };
 
 function rows(bills: BillDTO[]): Row[] {
   const due: Row[] = [];
   const settled: Row[] = [];
   for (const bill of bills) {
-    if (bill.due.length > 0) {
-      for (const d of bill.due) {
-        due.push({
-          key: `${bill.budgetLineId}:${d.date}`,
-          bill,
-          date: d.date,
-          state: d.overdue ? "overdue" : "due",
-        });
-      }
+    // One row per bill, about its oldest unpaid date; Mark paid ticks that one off.
+    const first = bill.due[0];
+    if (first) {
+      due.push({
+        key: bill.budgetLineId,
+        bill,
+        date: first.date,
+        state: first.overdue ? "overdue" : "due",
+        more: bill.dueCount - 1,
+      });
     } else {
-      settled.push({ key: bill.budgetLineId, bill, date: bill.nextUnpaid, state: "paid" });
+      settled.push({ key: bill.budgetLineId, bill, date: bill.nextUnpaid, state: "upcoming", more: 0 });
     }
   }
   due.sort((a, b) => a.date.localeCompare(b.date));
@@ -45,18 +48,23 @@ export function BillsCard({ bills, today }: { bills: BillDTO[]; today: string })
   async function mark(row: Row, method: "POST" | "DELETE", date: string) {
     setBusy(row.key);
     setError(null);
-    const res = await fetch(`/api/budget-lines/${row.bill.budgetLineId}/paid`, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dueDate: date }),
-    });
-    setBusy(null);
-    if (!res.ok) {
-      const data = await res.json().catch(() => null);
-      setError(data?.error ?? "Couldn't save that. Try again.");
-      return;
+    try {
+      const res = await fetch(`/api/budget-lines/${row.bill.budgetLineId}/paid`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dueDate: date }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setError(data?.error ?? "Couldn't save that. Try again.");
+        return;
+      }
+      router.refresh();
+    } catch {
+      setError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setBusy(null);
     }
-    router.refresh();
   }
 
   const all = rows(bills);
@@ -72,8 +80,10 @@ export function BillsCard({ bills, today }: { bills: BillDTO[]; today: string })
                 <AlertTriangle size={18} className="shrink-0 text-negative" aria-hidden />
               ) : row.state === "due" ? (
                 <CalendarClock size={18} className="shrink-0 text-warning" aria-hidden />
-              ) : (
+              ) : last ? (
                 <CheckCircle2 size={18} className="shrink-0 text-positive" aria-hidden />
+              ) : (
+                <CalendarClock size={18} className="shrink-0 text-muted" aria-hidden />
               )}
               <div className="min-w-0 flex-1">
                 <div className="font-medium truncate">{bill.name}</div>
@@ -87,23 +97,34 @@ export function BillsCard({ bills, today }: { bills: BillDTO[]; today: string })
                     ) : (
                       <span className="text-warning">Due {formatDueDate(row.date, today)}</span>
                     ))}
-                  {row.state === "paid" && (
-                    <>
-                      Paid
-                      {last?.paidOn ? ` ${formatDueDate(last.paidOn, today)}` : ""}
-                      {last?.byMark ? " (ticked off)" : ""} · next due {formatDueDate(row.date, today)}
-                    </>
+                  {row.more > 0 && (
+                    <span className="text-negative">
+                      {" "}
+                      · {row.more} more unpaid
+                    </span>
                   )}
+                  {row.state === "upcoming" &&
+                    (last ? (
+                      <>
+                        Paid
+                        {last.paidOn ? ` ${formatDueDate(last.paidOn, today)}` : ""}
+                        {last.byMark ? " (ticked off)" : ""} · next due{" "}
+                        {formatDueDate(row.date, today)}
+                      </>
+                    ) : (
+                      <>Next due {formatDueDate(row.date, today)}</>
+                    ))}
                 </div>
               </div>
               <span className="amount text-sm whitespace-nowrap">
                 {formatMoney(bill.amount, bill.currency)}
               </span>
-              {row.state !== "paid" ? (
+              {row.state !== "upcoming" ? (
                 <button
                   onClick={() => mark(row, "POST", row.date)}
                   disabled={busy !== null}
                   className="btn-ghost px-2.5! py-1.5! text-xs whitespace-nowrap"
+                  aria-label={`Mark ${bill.name} paid for ${formatDueDate(row.date, today)}`}
                 >
                   Mark paid
                 </button>

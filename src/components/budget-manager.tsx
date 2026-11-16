@@ -18,8 +18,14 @@ import {
   normalizedMonthly,
 } from "@/lib/budget-shared";
 import { formatMoney, minorToMajor, majorToMinor } from "@/lib/money";
-import { localDate } from "@/lib/dates";
-import { dayFromISO, isoFromDay, nextScheduled, formatDueDate } from "@/lib/bills-shared";
+import {
+  dayFromISO,
+  isoFromDay,
+  nextScheduled,
+  formatDueDate,
+  MIN_DUE_DATE,
+  MAX_DUE_DATE,
+} from "@/lib/bills-shared";
 
 type LineFormValues = {
   name: string;
@@ -221,6 +227,8 @@ function LineForm({
           <input
             id={`${formId}-due`}
             type="date"
+            min={MIN_DUE_DATE}
+            max={MAX_DUE_DATE}
             value={values.dueDate}
             onChange={(e) => set("dueDate", e.target.value)}
             className="input"
@@ -275,7 +283,10 @@ function BudgetLineRow({
   accounts,
   showCurrency,
   onChanged,
+  today,
 }: {
+  /** Server's local date, so server and browser render the same text. */
+  today: string;
   line: BudgetLineDTO;
   categories: CategoryDTO[];
   accounts: AccountDTO[];
@@ -408,9 +419,8 @@ function BudgetLineRow({
             <CalendarClock size={12} aria-hidden />
             Next due{" "}
             {formatDueDate(
-              isoFromDay(
-                nextScheduled(dayFromISO(line.dueDate), line.frequency, dayFromISO(localDate()))
-              )
+              isoFromDay(nextScheduled(dayFromISO(line.dueDate), line.frequency, dayFromISO(today))),
+              today
             )}
             {line.billMatch ? ` · paid to “${line.billMatch}”` : " · ticked off by hand"}
           </span>
@@ -539,11 +549,14 @@ export function BudgetManager({
   incomePlan,
   categories,
   accounts,
+  today,
 }: {
   budgetLines: BudgetLineDTO[];
   incomePlan: IncomePlanDTO[];
   categories: CategoryDTO[];
   accounts: AccountDTO[];
+  /** "YYYY-MM-DD", the server's local date. */
+  today: string;
 }) {
   const router = useRouter();
   const [showLineForm, setShowLineForm] = useState(false);
@@ -681,6 +694,7 @@ export function BudgetManager({
                     accounts={accounts}
                     showCurrency={tableCurrency === null}
                     onChanged={refresh}
+                    today={today}
                   />
                 ))}
               </tbody>

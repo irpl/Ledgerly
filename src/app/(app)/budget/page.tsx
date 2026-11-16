@@ -15,6 +15,7 @@ import {
   shiftBudgetPeriod,
 } from "@/lib/period";
 import { requireUserId } from "@/lib/current-user";
+import { localDate } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
 
@@ -171,6 +172,7 @@ export default async function BudgetPage(props: {
         incomePlan={incomePlan}
         categories={categoryDTOs}
         accounts={accounts.map(toAccountDTO)}
+        today={localDate()}
       />
     </div>
   );

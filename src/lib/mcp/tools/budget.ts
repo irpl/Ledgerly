@@ -6,8 +6,8 @@ import { BUDGET_LINE_INCLUDE as BUDGET_INCLUDE, toBudgetLineDTO } from "@/lib/bu
 import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 import { budgetVsActual } from "@/lib/analytics";
 import { isoToDateColumn } from "@/lib/bills-shared";
-import { isoDate } from "@/lib/validation";
-import { getBills } from "@/lib/bills";
+import { dueDateInput } from "@/lib/validation";
+import { billFieldChanges, getBills } from "@/lib/bills";
 import { minorToMajor, majorToMinor } from "@/lib/money";
 import {
   formatBudgetPeriod,
@@ -49,7 +49,7 @@ function budgetLineView(line: Parameters<typeof toBudgetLineDTO>[0]) {
 }
 
 const billFields = {
-  dueDate: isoDate
+  dueDate: dueDateInput
     .nullable()
     .optional()
     .describe(
@@ -242,9 +242,11 @@ export const updateBudgetLine = defineTool({
         active: args.active,
         loanAccountId: nextLoanAccountId,
         loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, args.countPastTransactions),
-        dueDate:
-          args.dueDate === undefined ? undefined : args.dueDate && isoToDateColumn(args.dueDate),
-        billMatch: args.billMatch === undefined ? undefined : args.billMatch || null,
+        ...(await billFieldChanges(existing, {
+          dueDate: args.dueDate === undefined ? undefined : args.dueDate ? isoToDateColumn(args.dueDate) : null,
+          frequency: args.frequency,
+          billMatch: args.billMatch === undefined ? undefined : args.billMatch || null,
+        })),
       },
       include: BUDGET_INCLUDE,
     });
@@ -289,7 +291,8 @@ export const listBills = defineTool({
     const bills = await getBills(ctx.userId);
     return {
       bills: bills.map((b) => ({ ...b, amount: minorToMajor(b.amount) })),
-      needingAttention: bills.reduce((n, b) => n + b.due.length, 0),
+      /** Bills with at least one date overdue or due within the next few days. */
+      needingAttention: bills.filter((b) => b.dueCount > 0).length,
     };
   },
 });

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ACCOUNT_TYPES, LOAN_KINDS } from "@/lib/account-shared";
 import { CATEGORY_KINDS } from "@/lib/category-shared";
 import { FREQUENCIES, PAYMENT_METHODS } from "@/lib/budget-shared";
+import { MAX_DUE_DATE, MIN_DUE_DATE } from "@/lib/bills-shared";
 import { MAX_BUDGET_START_DAY, MIN_BUDGET_START_DAY } from "@/lib/period";
 
 // Amounts arrive from forms in major units (e.g. 1234.56) and are
@@ -93,6 +94,12 @@ export const isoDate = z
     return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
   }, "Not a real date");
 
+/** A bill's due date: a real date between 2000 and 2099 (catches two-digit-year typos). */
+export const dueDateInput = isoDate.refine(
+  (s) => s >= MIN_DUE_DATE && s <= MAX_DUE_DATE,
+  "Pick a date between 2000 and 2099"
+);
+
 export const budgetLineInput = z.object({
   name: z.string().trim().min(1).max(200),
   categoryId: z.string().min(1),
@@ -104,7 +111,7 @@ export const budgetLineInput = z.object({
   loanAccountId: z.string().min(1).nullable().optional(),
   countPast: z.boolean().optional(),
   /** First due date, "YYYY-MM-DD"; null makes it an ordinary line again. */
-  dueDate: isoDate.nullable().optional(),
+  dueDate: dueDateInput.nullable().optional(),
   /** Blank or null clears it. */
   billMatch: z
     .string()
