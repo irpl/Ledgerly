@@ -7,6 +7,7 @@ import { BUDGET_LINE_INCLUDE as INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { majorToMinor } from "@/lib/money";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
 import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
+import { isoToDateColumn } from "@/lib/bills-shared";
 
 export async function GET() {
   const userId = await getUserId();
@@ -56,6 +57,8 @@ export async function POST(req: NextRequest) {
       active: data.active ?? true,
       loanAccountId,
       loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, data.countPast),
+      dueDate: data.dueDate ? isoToDateColumn(data.dueDate) : null,
+      billMatch: data.billMatch ?? null,
     },
     include: INCLUDE,
   });

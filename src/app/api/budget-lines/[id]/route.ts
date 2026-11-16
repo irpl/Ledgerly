@@ -7,6 +7,7 @@ import { BUDGET_LINE_INCLUDE as INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { majorToMinor } from "@/lib/money";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
 import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
+import { isoToDateColumn } from "@/lib/bills-shared";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -61,6 +62,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       active: data.active,
       loanAccountId: nextLoanAccountId,
       loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, data.countPast),
+      dueDate:
+        data.dueDate === undefined ? undefined : data.dueDate && isoToDateColumn(data.dueDate),
+      billMatch: data.billMatch,
     },
     include: INCLUDE,
   });

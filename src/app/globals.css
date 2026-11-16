@@ -18,6 +18,7 @@
   --text-muted: #8ba0bf;
   --positive: #34d399;
   --negative: #f87171;
+  --warning: #fbbf24;
 }
 
 @theme inline {
@@ -36,6 +37,7 @@
   --color-muted: var(--text-muted);
   --color-positive: var(--positive);
   --color-negative: var(--negative);
+  --color-warning: var(--warning);
   --font-sans: var(--font-fira-sans);
   --font-mono: var(--font-fira-code);
 }

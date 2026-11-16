@@ -42,6 +42,7 @@ export const TOOLS: McpTool[] = [
   budget.createBudgetLine,
   budget.updateBudgetLine,
   budget.deleteBudgetLine,
+  budget.listBills,
   budget.getIncomePlan,
   budget.addIncomePlanEntry,
   budget.updateIncomePlanEntry,

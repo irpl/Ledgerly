@@ -1,5 +1,6 @@
 // Server-only budgeting helpers.
 import type { Prisma } from "@/generated/prisma/client";
+import { dateColumnToISO } from "@/lib/bills-shared";
 import type { BudgetLineDTO, FrequencyValue, PaymentMethodValue } from "@/lib/budget-shared";
 
 export const BUDGET_LINE_INCLUDE = {
@@ -29,5 +30,7 @@ export function toBudgetLineDTO(line: BudgetLineWithRelations): BudgetLineDTO {
     loanAccountId: line.loanAccountId,
     loanAccountName: line.loanAccount?.name ?? null,
     loanCountsPast: line.loanAccountId !== null && line.loanLinkedFrom === null,
+    dueDate: line.dueDate ? dateColumnToISO(line.dueDate) : null,
+    billMatch: line.billMatch,
   };
 }

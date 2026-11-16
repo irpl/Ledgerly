@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Pencil, Trash2, Plus, Landmark } from "lucide-react";
+import { Pencil, Trash2, Plus, Landmark, CalendarClock } from "lucide-react";
 import type { AccountDTO } from "@/lib/account-shared";
 import type { CategoryDTO } from "@/lib/category-shared";
 import type {
@@ -18,6 +18,8 @@ import {
   normalizedMonthly,
 } from "@/lib/budget-shared";
 import { formatMoney, minorToMajor, majorToMinor } from "@/lib/money";
+import { localDate } from "@/lib/dates";
+import { dayFromISO, isoFromDay, nextScheduled, formatDueDate } from "@/lib/bills-shared";
 
 type LineFormValues = {
   name: string;
@@ -29,6 +31,9 @@ type LineFormValues = {
   /** "" when the line does not pay down a loan. */
   loanAccountId: string;
   countPast: boolean;
+  /** "" when the line is not a bill. */
+  dueDate: string;
+  billMatch: string;
 };
 
 function lineBody(values: LineFormValues) {
@@ -41,6 +46,8 @@ function lineBody(values: LineFormValues) {
     fundingAccountId: values.fundingAccountId,
     loanAccountId: values.loanAccountId || null,
     countPast: values.countPast,
+    dueDate: values.dueDate || null,
+    billMatch: values.dueDate ? values.billMatch.trim() || null : null,
   };
 }
 
@@ -62,6 +69,7 @@ function LineForm({
   onCancel?: () => void;
 }) {
   const [values, setValues] = useState<LineFormValues>(initial);
+  const formId = useId();
   const set = <K extends keyof LineFormValues>(key: K, value: LineFormValues[K]) =>
     setValues((v) => ({ ...v, [key]: value }));
 
@@ -205,6 +213,40 @@ function LineForm({
           )}
         </div>
       )}
+      <div className="col-span-2 md:col-span-3 grid gap-3 md:grid-cols-3">
+        <div>
+          <label className="label" htmlFor={`${formId}-due`}>
+            First due date
+          </label>
+          <input
+            id={`${formId}-due`}
+            type="date"
+            value={values.dueDate}
+            onChange={(e) => set("dueDate", e.target.value)}
+            className="input"
+          />
+        </div>
+        {values.dueDate && (
+          <div className="md:col-span-2">
+            <label className="label" htmlFor={`${formId}-match`}>
+              Paid to (vendor name in the bank alert)
+            </label>
+            <input
+              id={`${formId}-match`}
+              value={values.billMatch}
+              onChange={(e) => set("billMatch", e.target.value)}
+              className="input"
+              placeholder="e.g. JPS"
+              maxLength={100}
+            />
+          </div>
+        )}
+        <p className="md:col-span-3 text-xs text-muted -mt-1">
+          {values.dueDate
+            ? "Set this to the next bill you haven't paid; later due dates follow the frequency. A confirmed payment whose vendor or description contains the name above ticks the bill off. Leave the name blank to tick bills off by hand."
+            : "Optional. Add a due date to get reminded on the dashboard when this bill is due and not yet paid."}
+        </p>
+      </div>
       <div className="col-span-2 md:col-span-3 flex items-center gap-3">
         <button type="submit" disabled={busy} className="btn-primary">
           {submitLabel}
@@ -298,6 +340,8 @@ function BudgetLineRow({
               fundingAccountId: line.fundingAccountId,
               loanAccountId: line.loanAccountId ?? "",
               countPast: line.loanCountsPast,
+              dueDate: line.dueDate ?? "",
+              billMatch: line.billMatch ?? "",
             }}
             submitLabel="Save"
             busy={busy}
@@ -357,6 +401,18 @@ function BudgetLineRow({
           <span className="mt-1 flex items-center gap-1 text-xs text-secondary">
             <Landmark size={12} aria-hidden />
             Pays down {line.loanAccountName}
+          </span>
+        )}
+        {line.dueDate && (
+          <span className="mt-1 flex items-center gap-1 text-xs text-secondary">
+            <CalendarClock size={12} aria-hidden />
+            Next due{" "}
+            {formatDueDate(
+              isoFromDay(
+                nextScheduled(dayFromISO(line.dueDate), line.frequency, dayFromISO(localDate()))
+              )
+            )}
+            {line.billMatch ? ` · paid to “${line.billMatch}”` : " · ticked off by hand"}
           </span>
         )}
         <div className="lg:hidden mt-1 text-xs text-muted">
@@ -579,6 +635,8 @@ export function BudgetManager({
                 fundingAccountId: accounts[0]?.id ?? "",
                 loanAccountId: "",
                 countPast: false,
+                dueDate: "",
+                billMatch: "",
               }}
               submitLabel="Add line"
               busy={busy}

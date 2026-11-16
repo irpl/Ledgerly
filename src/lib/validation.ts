@@ -84,6 +84,15 @@ export const transferInput = z
 
 export type TransferInput = z.infer<typeof transferInput>;
 
+/** A real calendar date, "YYYY-MM-DD". */
+export const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
+  }, "Not a real date");
+
 export const budgetLineInput = z.object({
   name: z.string().trim().min(1).max(200),
   categoryId: z.string().min(1),
@@ -94,6 +103,16 @@ export const budgetLineInput = z.object({
   active: z.boolean().optional(),
   loanAccountId: z.string().min(1).nullable().optional(),
   countPast: z.boolean().optional(),
+  /** First due date, "YYYY-MM-DD"; null makes it an ordinary line again. */
+  dueDate: isoDate.nullable().optional(),
+  /** Blank or null clears it. */
+  billMatch: z
+    .string()
+    .trim()
+    .max(100)
+    .nullable()
+    .optional()
+    .transform((v) => (v === "" ? null : v)),
 });
 
 export type BudgetLineInput = z.infer<typeof budgetLineInput>;

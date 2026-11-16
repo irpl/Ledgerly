@@ -5,6 +5,9 @@ import { FREQUENCIES, PAYMENT_METHODS, normalizedMonthly } from "@/lib/budget-sh
 import { BUDGET_LINE_INCLUDE as BUDGET_INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 import { budgetVsActual } from "@/lib/analytics";
+import { isoToDateColumn } from "@/lib/bills-shared";
+import { isoDate } from "@/lib/validation";
+import { getBills } from "@/lib/bills";
 import { minorToMajor, majorToMinor } from "@/lib/money";
 import {
   formatBudgetPeriod,
@@ -38,8 +41,32 @@ function budgetLineView(line: Parameters<typeof toBudgetLineDTO>[0]) {
     loanAccount: dto.loanAccountName,
     /** Whether transactions from before the link was made count toward the loan too. */
     loanCountsPast: dto.loanCountsPast,
+    /** First due date (YYYY-MM-DD) when the line is a bill; later ones follow the frequency. */
+    dueDate: dto.dueDate,
+    /** Text a confirmed payment's vendor or description must contain to count as paying the bill. */
+    billMatch: dto.billMatch,
   };
 }
+
+const billFields = {
+  dueDate: isoDate
+    .nullable()
+    .optional()
+    .describe(
+      "Makes the line a bill: the first due date (YYYY-MM-DD) — normally the next one not yet paid. Later " +
+        "due dates follow the frequency. null makes it an ordinary line again."
+    ),
+  billMatch: z
+    .string()
+    .trim()
+    .max(100)
+    .nullable()
+    .optional()
+    .describe(
+      "With dueDate: text a confirmed payment's vendor name or description must contain (case-insensitive) " +
+        "to tick the bill off, e.g. \"JPS\". null or blank: bills are only ticked off by hand."
+    ),
+};
 
 export const listBudgetLines = defineTool({
   name: "list_budget_lines",
@@ -118,6 +145,7 @@ export const createBudgetLine = defineTool({
       .boolean()
       .optional()
       .describe("With loanAccountId: also count transactions recorded before the link was made."),
+    ...billFields,
   }),
   handler: async (args, ctx) => {
     await requireCategory(ctx, args.categoryId);
@@ -140,6 +168,8 @@ export const createBudgetLine = defineTool({
         active: args.active,
         loanAccountId,
         loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, args.countPastTransactions),
+        dueDate: args.dueDate ? isoToDateColumn(args.dueDate) : null,
+        billMatch: args.billMatch || null,
       },
       include: BUDGET_INCLUDE,
     });
@@ -176,6 +206,7 @@ export const updateBudgetLine = defineTool({
       .boolean()
       .optional()
       .describe("With loanAccountId: also count transactions recorded before the link was made."),
+    ...billFields,
   }),
   handler: async (args, ctx) => {
     const existing = await prisma.budgetLine.findFirst({
@@ -211,6 +242,9 @@ export const updateBudgetLine = defineTool({
         active: args.active,
         loanAccountId: nextLoanAccountId,
         loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, args.countPastTransactions),
+        dueDate:
+          args.dueDate === undefined ? undefined : args.dueDate && isoToDateColumn(args.dueDate),
+        billMatch: args.billMatch === undefined ? undefined : args.billMatch || null,
       },
       include: BUDGET_INCLUDE,
     });
@@ -238,6 +272,25 @@ export const deleteBudgetLine = defineTool({
     await prisma.budgetLine.delete({ where: { id: existing.id } });
     if (existing.loanAccountId) await resyncLoanCategories(ctx.userId, [existing.categoryId]);
     return { deleted: true, name: existing.name };
+  },
+});
+
+export const listBills = defineTool({
+  name: "list_bills",
+  title: "List bills and what is due",
+  description:
+    "Budget lines with a due date, and whether each is paid. A due date counts as paid when a confirmed " +
+    "payment's vendor or description contains the line's billMatch text (oldest payment settles the oldest " +
+    "open due date), or when the user ticked it off by hand. `due` lists the unpaid dates that are overdue " +
+    "or fall within the next few days — what the dashboard reminds the user about.",
+  readOnly: true,
+  inputSchema: z.object({}),
+  handler: async (_args, ctx) => {
+    const bills = await getBills(ctx.userId);
+    return {
+      bills: bills.map((b) => ({ ...b, amount: minorToMajor(b.amount) })),
+      needingAttention: bills.reduce((n, b) => n + b.due.length, 0),
+    };
   },
 });
 

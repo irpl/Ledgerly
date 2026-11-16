@@ -9,6 +9,9 @@ import { CategoryDonut } from "@/components/charts/category-donut";
 import { resolvePeriod, PERIOD_PRESETS, PERIOD_LABELS } from "@/lib/period";
 import { monthlyIncomeExpense, categorySpend, periodTotals } from "@/lib/analytics";
 import { requireUserId } from "@/lib/current-user";
+import { getBills } from "@/lib/bills";
+import { localDate } from "@/lib/dates";
+import { BillsCard } from "@/components/bills-card";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +24,8 @@ export default async function DashboardPage(props: {
   const searchParams = await props.searchParams;
   const period = resolvePeriod(searchParams.period);
 
-  const [rows, overTime, byCategory, totals, budgetLines, incomeRows] = await Promise.all([
+  const today = localDate();
+  const [rows, overTime, byCategory, totals, budgetLines, incomeRows, bills] = await Promise.all([
     prisma.account.findMany({
       where: { userId, archived: false },
       include: { loanDetails: true },
@@ -35,7 +39,9 @@ export default async function DashboardPage(props: {
       include: { fundingAccount: { select: { currency: true } } },
     }),
     prisma.incomePlan.findMany({ where: { userId } }),
+    getBills(userId, today),
   ]);
+  const billsDue = bills.reduce((n, b) => n + b.due.length, 0);
 
   const accounts = rows.map(toAccountDTO);
   const netWorth = totalsByCurrency(accounts);
@@ -96,6 +102,15 @@ export default async function DashboardPage(props: {
           </Link>
         </div>
       </header>
+
+      {bills.length > 0 && (
+        <section>
+          <h2 className="text-sm font-semibold text-muted uppercase tracking-wide mb-3">
+            Bills{billsDue > 0 ? ` · ${billsDue} need${billsDue === 1 ? "s" : ""} paying` : ""}
+          </h2>
+          <BillsCard bills={bills} today={today} />
+        </section>
+      )}
 
       <section>
         <h2 className="text-sm font-semibold text-muted uppercase tracking-wide mb-3">

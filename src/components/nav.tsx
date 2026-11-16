@@ -44,6 +44,21 @@ const NAV_ITEMS: NavItem[] = [
   PRIMARY_ITEMS[4],
 ];
 
+/** Counts shown on nav items, keyed by href (e.g. bills due on "/"). */
+type Badges = Record<string, number>;
+
+function Badge({ count, label, className = "" }: { count?: number; label: string; className?: string }) {
+  if (!count) return null;
+  return (
+    <span
+      className={`min-w-[1.25rem] h-5 px-1.5 rounded-full bg-warning text-background text-[11px] font-bold leading-5 text-center ${className}`}
+      aria-label={`${count} ${label}`}
+    >
+      {count}
+    </span>
+  );
+}
+
 function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
 }
@@ -59,7 +74,7 @@ function sidebarLinkClass(active: boolean) {
   }`;
 }
 
-export function SidebarNav({ version }: { version?: string }) {
+export function SidebarNav({ version, badges = {} }: { version?: string; badges?: Badges }) {
   const pathname = usePathname();
   return (
     <aside className="hidden md:flex md:flex-col w-56 shrink-0 border-r border-border-subtle p-4 gap-1 h-dvh sticky top-0 self-start overflow-y-auto">
@@ -73,6 +88,7 @@ export function SidebarNav({ version }: { version?: string }) {
         <Link key={href} href={href} className={sidebarLinkClass(isActive(pathname, href))}>
           <Icon size={18} strokeWidth={2} aria-hidden />
           {label}
+          <Badge count={badges[href]} label="bills due" className="ml-auto" />
         </Link>
       ))}
       <div className="mt-auto">
@@ -107,7 +123,7 @@ function SignOutButton({ className }: { className: string }) {
   );
 }
 
-export function BottomNav({ version }: { version?: string }) {
+export function BottomNav({ version, badges = {} }: { version?: string; badges?: Badges }) {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
@@ -199,11 +215,16 @@ export function BottomNav({ version }: { version?: string }) {
           <Link
             key={href}
             href={href}
-            className={`flex-1 flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium cursor-pointer transition-colors duration-200 ${
+            className={`relative flex-1 flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium cursor-pointer transition-colors duration-200 ${
               isActive(pathname, href) ? "text-secondary" : "text-muted"
             }`}
           >
             <Icon size={20} strokeWidth={2} aria-hidden />
+            <Badge
+              count={badges[href]}
+              label="bills due"
+              className="absolute top-1 left-1/2 ml-1.5"
+            />
             {label}
           </Link>
         ))}

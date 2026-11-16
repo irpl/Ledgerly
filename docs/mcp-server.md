@@ -58,7 +58,7 @@ curl -s -X POST https://your-host/api/mcp \
 | Accounts | `list_accounts`, `get_account`, `create_account`, `update_account`, `set_account_archived` |
 | Transactions | `list_transactions`, `get_transaction`, `create_transaction`, `update_transaction`, `delete_transaction`, `create_transfer` |
 | Categories & vendors | `list_categories`, `create_category`, `update_category`, `delete_category`, `list_vendors` |
-| Budget | `list_budget_lines`, `create_budget_line`, `update_budget_line`, `delete_budget_line`, `get_income_plan`, `add_income_plan_entry`, `update_income_plan_entry`, `delete_income_plan_entry`, `get_budget_vs_actual` |
+| Budget | `list_budget_lines`, `create_budget_line`, `update_budget_line`, `delete_budget_line`, `list_bills`, `get_income_plan`, `add_income_plan_entry`, `update_income_plan_entry`, `delete_income_plan_entry`, `get_budget_vs_actual` |
 | Reporting | `get_liabilities`, `get_balance_history` |
 | Email ingestion | `list_review_queue`, `confirm_transaction`, `reparse_email`, `list_parser_rules`, `create_parser_rule`, `update_parser_rule`, `delete_parser_rule` |
 | Preferences | `update_profile` |

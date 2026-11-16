@@ -282,8 +282,26 @@ model BudgetLine {
   loanAccount       Account?        @relation("BudgetLineLoan", fields: [loanAccountId], references: [id], onDelete: SetNull)
   // Spending dated before this does not count; null counts every transaction.
   loanLinkedFrom    DateTime?
+  // Bill reminders: the first due date (a calendar date; later ones follow
+  // `frequency`) and the text a confirmed payment's vendor or description must
+  // contain to count as paying it. Paid/unpaid is computed, never stored.
+  dueDate           DateTime?       @db.Date
+  billMatch         String?
+  billMarks         BillMark[]
 
   @@index([userId])
+}
+
+// A due date the user ticked off by hand ("Mark paid"), for bills paid in cash
+// or under a name the match text doesn't catch.
+model BillMark {
+  id           String     @id @default(cuid())
+  budgetLineId String
+  budgetLine   BudgetLine @relation(fields: [budgetLineId], references: [id], onDelete: Cascade)
+  dueDate      DateTime   @db.Date
+  createdAt    DateTime   @default(now())
+
+  @@unique([budgetLineId, dueDate])
 }
 
 model BudgetPeriodActual {
