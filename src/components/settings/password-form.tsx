@@ -84,9 +84,11 @@ export function PasswordForm() {
           />
         </div>
       </div>
-      <p className="text-xs text-muted">At least 8 characters.</p>
+      <p className="text-xs text-muted">
+        At least 8 characters. Changing it logs out your other devices.
+      </p>
       {error && <p className="text-sm text-danger">{error}</p>}
-      {saved && <p className="text-sm text-secondary">Password changed.</p>}
+      {saved && <p className="text-sm text-secondary">Password changed. Other devices have been logged out.</p>}
       <button type="submit" className="btn-primary" disabled={busy}>
         {busy ? "Changing…" : "Change password"}
       </button>

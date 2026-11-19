@@ -15,6 +15,7 @@ Spec lives in `docs/finance-app-plan.md` (v2). Money is stored as signed BigInt 
 - Seed (idempotent, creates login user from ADMIN_EMAIL/ADMIN_PASSWORD): `npx prisma db seed`.
 - `src/lib/account-shared.ts` is client-safe; `src/lib/accounts.ts` and `src/lib/prisma.ts` are server-only (importing them from a client component breaks the browser bundle on pg/node builtins).
 - Route protection: `src/proxy.ts` (Next 16 proxy, JWT check only, no DB); credentials auth in `src/lib/auth.ts`.
+- "Log out other devices" (Settings → Sessions, `DELETE /api/me/sessions`) bumps `User.sessionVersion`, as do password changes and admin password resets; `getUserId` rejects a JWT whose `sv` claim differs. The proxy can't see that, so `requireUserId` sends revoked sessions to `/session-ended`, which clears the cookie (redirecting to `/login` would loop).
 
 ## Design system
 

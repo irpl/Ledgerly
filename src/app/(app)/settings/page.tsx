@@ -7,6 +7,7 @@ import { ProfileForm } from "@/components/settings/profile-form";
 import { PasswordForm } from "@/components/settings/password-form";
 import { InboundEmailCard } from "@/components/settings/inbound-email-card";
 import { BudgetPeriodForm } from "@/components/settings/budget-period-form";
+import { OtherSessions } from "@/components/settings/other-sessions";
 import { McpAccess } from "@/components/settings/mcp-access";
 import { UserManagement, type ManagedUser } from "@/components/settings/user-management";
 import { toApiTokenSummary } from "@/lib/api-tokens";
@@ -122,6 +123,13 @@ export default async function SettingsPage() {
           Claude / MCP access
         </h2>
         <McpAccess tokens={apiTokens} mcpUrl={mcpUrl} />
+      </section>
+
+      <section>
+        <h2 className="text-sm font-semibold text-muted uppercase tracking-wide mb-3">
+          Sessions
+        </h2>
+        <OtherSessions />
       </section>
 
       <section>
