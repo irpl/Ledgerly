@@ -8,6 +8,7 @@ import { majorToMinor } from "@/lib/money";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
 import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 import { isoToDateColumn } from "@/lib/bills-shared";
+import { recordBudgetLineRevision } from "@/lib/budget-history";
 
 export async function GET() {
   const userId = await getUserId();
@@ -44,23 +45,27 @@ export async function POST(req: NextRequest) {
   if (conflict) return NextResponse.json({ error: conflict }, { status: 400 });
   const amountMinor = majorToMinor(data.amount);
 
-  const line = await prisma.budgetLine.create({
-    data: {
-      userId,
-      name: data.name,
-      categoryId: data.categoryId,
-      amount: BigInt(amountMinor),
-      frequency: data.frequency,
-      paymentMethod: data.paymentMethod,
-      fundingAccountId: data.fundingAccountId,
-      normalizedMonthly: BigInt(normalizedMonthly(amountMinor, data.frequency)),
-      active: data.active ?? true,
-      loanAccountId,
-      loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, data.countPast),
-      dueDate: data.dueDate ? isoToDateColumn(data.dueDate) : null,
-      billMatch: data.billMatch ?? null,
-    },
-    include: INCLUDE,
+  const line = await prisma.$transaction(async (tx) => {
+    const created = await tx.budgetLine.create({
+      data: {
+        userId,
+        name: data.name,
+        categoryId: data.categoryId,
+        amount: BigInt(amountMinor),
+        frequency: data.frequency,
+        paymentMethod: data.paymentMethod,
+        fundingAccountId: data.fundingAccountId,
+        normalizedMonthly: BigInt(normalizedMonthly(amountMinor, data.frequency)),
+        active: data.active ?? true,
+        loanAccountId,
+        loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, data.countPast),
+        dueDate: data.dueDate ? isoToDateColumn(data.dueDate) : null,
+        billMatch: data.billMatch ?? null,
+      },
+      include: INCLUDE,
+    });
+    await recordBudgetLineRevision(tx, created);
+    return created;
   });
   if (loanAccountId) await resyncLoanCategories(userId, [line.categoryId]);
   return NextResponse.json({ budgetLine: toBudgetLineDTO(line) }, { status: 201 });

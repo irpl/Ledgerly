@@ -1,6 +1,7 @@
 import { execSync } from "child_process";
 
-const TEST_DATABASE_URL = "postgresql://jan:jan@localhost:5432/jan_test";
+const TEST_DATABASE_URL =
+  process.env.TEST_DATABASE_URL ?? "postgresql://jan:jan@localhost:5432/jan_test";
 
 export default function setup() {
   // Sync the schema into the dedicated test database.

@@ -2,6 +2,7 @@
 // excluded from all income/expense rollups per §3.2.
 import { prisma } from "@/lib/prisma";
 import { monthLabel } from "@/lib/period";
+import { getBudgetLinesForPeriod } from "@/lib/budget-history";
 
 export type MonthlyIncomeExpense = {
   month: string; // "2026-07"
@@ -201,19 +202,21 @@ export type BudgetActualRow = {
   name: string;
   budgeted: number; // minor units
   spent: number; // minor units, positive
+  /** True when `budgeted` comes from a manual past-period override rather than line revisions. */
+  overridden?: boolean;
 };
 
 /**
- * Budget vs actual by category for one month (§ Table 3-1): budgeted = Σ
- * normalizedMonthly of the category's active budget lines; spent = Σ confirmed
- * non-transfer expenses. Rows are persisted into BudgetPeriodActual.
+ * Budget vs actual by category for one period (§ Table 3-1):
+ * - budgeted = Σ normalizedMonthly of the category's budget lines active as of
+ *   `periodLabel` (from BudgetLineRevision), unless a manual past-period
+ *   `budgetOverride` is stored on BudgetPeriodActual.
+ * - spent = Σ confirmed non-transfer expenses in [start, end).
+ * Rows are persisted into BudgetPeriodActual (preserving any overrides).
  */
 export async function budgetVsActual(userId: string, periodLabel: string, start: Date, end: Date) {
-  const [lines, spendRows] = await Promise.all([
-    prisma.budgetLine.findMany({
-      where: { userId, active: true },
-      select: { categoryId: true, normalizedMonthly: true },
-    }),
+  const [lines, spendRows, overrideRows] = await Promise.all([
+    getBudgetLinesForPeriod(userId, periodLabel),
     prisma.transaction.groupBy({
       by: ["categoryId"],
       where: {
@@ -226,15 +229,33 @@ export async function budgetVsActual(userId: string, periodLabel: string, start:
       },
       _sum: { amount: true },
     }),
+    prisma.budgetPeriodActual.findMany({
+      where: {
+        periodLabel,
+        category: { userId },
+        budgetOverride: { not: null },
+      },
+      select: { categoryId: true, budgetOverride: true },
+    }),
   ]);
 
   const budgetedByCategory = new Map<string, number>();
   for (const line of lines) {
     budgetedByCategory.set(
       line.categoryId,
-      (budgetedByCategory.get(line.categoryId) ?? 0) + Number(line.normalizedMonthly)
+      (budgetedByCategory.get(line.categoryId) ?? 0) + line.normalizedMonthly
     );
   }
+
+  const overriddenCategories = new Set<string>();
+  for (const row of overrideRows) {
+    if (row.budgetOverride === null) continue;
+    overriddenCategories.add(row.categoryId);
+    const override = Number(row.budgetOverride);
+    if (override === 0) budgetedByCategory.delete(row.categoryId);
+    else budgetedByCategory.set(row.categoryId, override);
+  }
+
   const spentByCategory = new Map<string, number>();
   for (const row of spendRows) {
     if (row.categoryId) {
@@ -243,7 +264,12 @@ export async function budgetVsActual(userId: string, periodLabel: string, start:
   }
 
   const categoryIds = [...new Set([...budgetedByCategory.keys(), ...spentByCategory.keys()])];
-  if (categoryIds.length === 0) return [] as BudgetActualRow[];
+  if (categoryIds.length === 0) {
+    await prisma.budgetPeriodActual.deleteMany({
+      where: { periodLabel, category: { userId }, budgetOverride: null },
+    });
+    return [] as BudgetActualRow[];
+  }
 
   const categories = await prisma.category.findMany({
     where: { id: { in: categoryIds }, userId },
@@ -257,12 +283,22 @@ export async function budgetVsActual(userId: string, periodLabel: string, start:
       name: nameById.get(categoryId) ?? "Unknown",
       budgeted: budgetedByCategory.get(categoryId) ?? 0,
       spent: spentByCategory.get(categoryId) ?? 0,
+      overridden: overriddenCategories.has(categoryId),
     }))
     .sort((a, b) => b.budgeted - a.budgeted || b.spent - a.spent);
 
-  // Materialize the month's snapshot (mirrors the sheet's Table 3-1 history).
-  await prisma.$transaction(
-    result.map((row) =>
+  // Materialize the period's snapshot (mirrors the sheet's Table 3-1 history),
+  // removing stale non-overridden rows whose line was removed with zero spend.
+  await prisma.$transaction([
+    prisma.budgetPeriodActual.deleteMany({
+      where: {
+        periodLabel,
+        category: { userId },
+        budgetOverride: null,
+        categoryId: { notIn: categoryIds },
+      },
+    }),
+    ...result.map((row) =>
       prisma.budgetPeriodActual.upsert({
         where: { periodLabel_categoryId: { periodLabel, categoryId: row.categoryId } },
         update: { budgeted: BigInt(row.budgeted), spent: BigInt(row.spent) },
@@ -273,8 +309,8 @@ export async function budgetVsActual(userId: string, periodLabel: string, start:
           spent: BigInt(row.spent),
         },
       })
-    )
-  );
+    ),
+  ]);
 
   return result;
 }

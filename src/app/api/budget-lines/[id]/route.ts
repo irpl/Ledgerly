@@ -9,6 +9,7 @@ import { ownsAccount, ownsCategory } from "@/lib/ownership";
 import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 import { isoToDateColumn } from "@/lib/bills-shared";
 import { billFieldChanges } from "@/lib/bills";
+import { recordBudgetLineDeletion, recordBudgetLineRevision } from "@/lib/budget-history";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -50,26 +51,33 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const nextFrequency =
     data.frequency ?? (existing.frequency as NonNullable<typeof data.frequency>);
 
-  const line = await prisma.budgetLine.update({
-    where: { id },
-    data: {
-      name: data.name,
-      categoryId: data.categoryId,
-      amount: data.amount !== undefined ? BigInt(nextAmount) : undefined,
-      frequency: data.frequency,
-      paymentMethod: data.paymentMethod,
-      fundingAccountId: data.fundingAccountId,
-      normalizedMonthly: BigInt(normalizedMonthly(nextAmount, nextFrequency)),
-      active: data.active,
-      loanAccountId: nextLoanAccountId,
-      loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, data.countPast),
-      ...(await billFieldChanges(existing, {
-        dueDate: data.dueDate === undefined ? undefined : data.dueDate ? isoToDateColumn(data.dueDate) : null,
+  const billChanges = await billFieldChanges(existing, {
+    dueDate:
+      data.dueDate === undefined ? undefined : data.dueDate ? isoToDateColumn(data.dueDate) : null,
+    frequency: data.frequency,
+    billMatch: data.billMatch,
+  });
+
+  const line = await prisma.$transaction(async (tx) => {
+    const updated = await tx.budgetLine.update({
+      where: { id },
+      data: {
+        name: data.name,
+        categoryId: data.categoryId,
+        amount: data.amount !== undefined ? BigInt(nextAmount) : undefined,
         frequency: data.frequency,
-        billMatch: data.billMatch,
-      })),
-    },
-    include: INCLUDE,
+        paymentMethod: data.paymentMethod,
+        fundingAccountId: data.fundingAccountId,
+        normalizedMonthly: BigInt(normalizedMonthly(nextAmount, nextFrequency)),
+        active: data.active,
+        loanAccountId: nextLoanAccountId,
+        loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, data.countPast),
+        ...billChanges,
+      },
+      include: INCLUDE,
+    });
+    await recordBudgetLineRevision(tx, updated);
+    return updated;
   });
   if (existing.loanAccountId || nextLoanAccountId) {
     await resyncLoanCategories(userId, [existing.categoryId, nextCategoryId]);
@@ -85,7 +93,10 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   const existing = await prisma.budgetLine.findFirst({ where: { id, userId } });
   if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  await prisma.budgetLine.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await recordBudgetLineDeletion(tx, existing);
+    await tx.budgetLine.delete({ where: { id } });
+  });
   if (existing.loanAccountId) await resyncLoanCategories(userId, [existing.categoryId]);
   return NextResponse.json({ ok: true });
 }

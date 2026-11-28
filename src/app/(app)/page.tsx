@@ -6,8 +6,9 @@ import { formatMoney, amountClass } from "@/lib/money";
 import { AccountCard } from "@/components/account-card";
 import { IncomeExpenseChart } from "@/components/charts/income-expense-chart";
 import { CategoryDonut } from "@/components/charts/category-donut";
-import { resolvePeriod, PERIOD_PRESETS, PERIOD_LABELS } from "@/lib/period";
+import { resolvePeriod, PERIOD_PRESETS, PERIOD_LABELS, monthLabel } from "@/lib/period";
 import { monthlyIncomeExpense, categorySpend, periodTotals } from "@/lib/analytics";
+import { plannedExpensesForPeriods } from "@/lib/budget-history";
 import { requireUserId } from "@/lib/current-user";
 import { getBills } from "@/lib/bills";
 import { localDate } from "@/lib/dates";
@@ -62,10 +63,28 @@ export default async function DashboardPage(props: {
   const plannedIncome = incomeRows.reduce((sum, i) => sum + Number(i.monthlyAmount), 0);
   const surplus = plannedIncome - plannedExpenses;
 
-  // Budget progress for the selected period (budget scaled to months covered).
-  const monthsInPeriod =
-    period.preset === "this-year" ? new Date().getMonth() + 1 : 1;
-  const periodBudget = plannedExpenses * monthsInPeriod;
+  // Budget progress for the selected period using each month's saved budget.
+  let periodBudget = plannedExpenses;
+  if (period.preset === "last-month") {
+    periodBudget = await plannedExpensesForPeriods(
+      userId,
+      [monthLabel(period.start)],
+      REPORTING_CURRENCY,
+      REPORTING_CURRENCY
+    );
+  } else if (period.preset === "this-year") {
+    const now = new Date();
+    const labels: string[] = [];
+    for (let m = 0; m <= now.getMonth(); m++) {
+      labels.push(monthLabel(new Date(now.getFullYear(), m, 1)));
+    }
+    periodBudget = await plannedExpensesForPeriods(
+      userId,
+      labels,
+      REPORTING_CURRENCY,
+      REPORTING_CURRENCY
+    );
+  }
   const periodSpent = totals.get(REPORTING_CURRENCY)?.expense ?? 0;
   const budgetPct = periodBudget > 0 ? Math.min(100, (periodSpent / periodBudget) * 100) : null;
 

@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Lock } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/current-user";
 import { toTransactionDTO } from "@/lib/transactions";
+import { getCategoryBudgetForPeriod } from "@/lib/budget-history";
 import { formatMoney, amountClass } from "@/lib/money";
 import { localDate } from "@/lib/dates";
 import { CRITICAL_COLOR } from "@/lib/chart-colors";
@@ -42,7 +43,7 @@ export default async function BudgetCategoryPage(props: {
     (searchParams.month && parseBudgetPeriodLabel(searchParams.month, user.budgetStartDay)) ||
     currentPeriod;
 
-  const [rows, lines] = await Promise.all([
+  const [rows, categoryBudget] = await Promise.all([
     prisma.transaction.findMany({
       where: {
         account: { userId },
@@ -55,13 +56,11 @@ export default async function BudgetCategoryPage(props: {
       include: { account: true, category: true, vendor: true },
       orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
     }),
-    prisma.budgetLine.findMany({
-      where: { userId, categoryId, active: true },
-      select: { normalizedMonthly: true },
-    }),
+    getCategoryBudgetForPeriod(userId, period.label, categoryId),
   ]);
   const transactions = rows.map(toTransactionDTO);
-  const budgeted = lines.reduce((sum, l) => sum + Number(l.normalizedMonthly), 0);
+  const budgeted = categoryBudget.budgeted;
+  const isPast = period.label < currentPeriod.label;
   const spent = transactions.reduce((sum, t) => sum - t.amount, 0);
   const remaining = budgeted - spent;
   const money = (minor: number) => formatMoney(minor, REPORTING_CURRENCY, { code: false });
@@ -104,25 +103,44 @@ export default async function BudgetCategoryPage(props: {
             </Link>
           </div>
         </div>
-        <div className="card flex items-baseline justify-between gap-3 text-sm">
-          <span className="text-muted">
-            <span className="amount text-foreground font-semibold">{money(spent)}</span>
-            {budgeted > 0 ? (
-              <> of <span className="amount">{money(budgeted)}</span></>
-            ) : (
-              " spent · no budget"
-            )}
-          </span>
-          {budgeted > 0 && (
-            <span className="amount shrink-0">
-              {remaining < 0 ? (
-                <span style={{ color: CRITICAL_COLOR }}>over by {money(-remaining)}</span>
+        <div className="card space-y-2 text-sm">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-muted">
+              <span className="amount text-foreground font-semibold">{money(spent)}</span>
+              {budgeted > 0 ? (
+                <> of <span className="amount">{money(budgeted)}</span></>
               ) : (
-                <>
-                  {money(remaining)} <span className="text-muted">left</span>
-                </>
+                " spent · no budget"
               )}
             </span>
+            {budgeted > 0 && (
+              <span className="amount shrink-0">
+                {remaining < 0 ? (
+                  <span style={{ color: CRITICAL_COLOR }}>over by {money(-remaining)}</span>
+                ) : (
+                  <>
+                    {money(remaining)} <span className="text-muted">left</span>
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+          {isPast && (categoryBudget.overridden || categoryBudget.lines.length > 0) && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted border-t border-border-subtle pt-2">
+              <span className="inline-flex items-center gap-1 shrink-0">
+                <Lock size={11} aria-hidden />
+                {categoryBudget.overridden ? "Adjusted manually" : "Saved budget"}:
+              </span>
+              {categoryBudget.overridden ? (
+                <span>{money(budgeted)} for {period.label}</span>
+              ) : (
+                <span>
+                  {categoryBudget.lines
+                    .map((l) => `${l.name} (${money(l.normalizedMonthly)})`)
+                    .join(" · ")}
+                </span>
+              )}
+            </div>
           )}
         </div>
       </header>

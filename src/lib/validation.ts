@@ -131,6 +131,15 @@ export const incomePlanInput = z.object({
 
 export type IncomePlanInput = z.infer<typeof incomePlanInput>;
 
+export const periodBudgetOverrideInput = z.object({
+  period: z.string().regex(/^\d{4}-\d{2}$/, "period must be YYYY-MM"),
+  categoryId: z.string().min(1),
+  /** Major units (>= 0), or null to reset back to the saved budget-line snapshot. */
+  budgeted: z.number().nonnegative().nullable(),
+});
+
+export type PeriodBudgetOverrideInput = z.infer<typeof periodBudgetOverrideInput>;
+
 function validRegex(pattern: string): boolean {
   try {
     new RegExp(pattern);

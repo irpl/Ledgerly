@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
 import { budgetVsActual, monthlyIncomeExpense } from "@/lib/analytics";
+import {
+  getCategoryBudgetForPeriod,
+  plannedExpensesForPeriods,
+  recordBudgetLineDeletion,
+  recordBudgetLineRevision,
+  setPeriodBudgetOverride,
+} from "@/lib/budget-history";
 
 describe("budgetVsActual (spec Table 3-1)", () => {
   beforeEach(resetDb);
@@ -93,6 +100,165 @@ describe("budgetVsActual (spec Table 3-1)", () => {
     });
     const rows = await budgetVsActual(user.id, "2026-07", new Date(2026, 6, 1), new Date(2026, 7, 1));
     expect(rows).toHaveLength(0);
+  });
+
+  it("freezes past periods when new lines are added or existing lines are edited/deleted", async () => {
+    const user = await createTestUser();
+    const account = await prisma.account.create({
+      data: { userId: user.id, name: "NCB", type: "checking", currency: "JMD", openingBalance: 0n, currentBalance: 0n },
+    });
+    const utilities = await prisma.category.create({
+      data: { userId: user.id, name: "Utilities", kind: "expense" },
+    });
+    const misc = await prisma.category.create({
+      data: { userId: user.id, name: "Miscellaneous", kind: "expense" },
+    });
+    const gym = await prisma.category.create({
+      data: { userId: user.id, name: "Gym", kind: "expense" },
+    });
+
+    // In 2026-09: Utilities = 8,000 and Gym = 5,000.
+    const utilLine = await prisma.budgetLine.create({
+      data: {
+        userId: user.id,
+        name: "JPS",
+        categoryId: utilities.id,
+        amount: 800_000n,
+        frequency: "monthly",
+        paymentMethod: "cash",
+        fundingAccountId: account.id,
+        normalizedMonthly: 800_000n,
+      },
+    });
+    await recordBudgetLineRevision(prisma, utilLine, "2026-09");
+
+    const gymLine = await prisma.budgetLine.create({
+      data: {
+        userId: user.id,
+        name: "Gym membership",
+        categoryId: gym.id,
+        amount: 500_000n,
+        frequency: "monthly",
+        paymentMethod: "cash",
+        fundingAccountId: account.id,
+        normalizedMonthly: 500_000n,
+      },
+    });
+    await recordBudgetLineRevision(prisma, gymLine, "2026-09");
+
+    // In 2026-11: Utilities changes 8,000 → 10,000, Misc = 100,000 is added, Gym is deleted.
+    const updatedUtil = await prisma.budgetLine.update({
+      where: { id: utilLine.id },
+      data: { amount: 1_000_000n, normalizedMonthly: 1_000_000n },
+    });
+    await recordBudgetLineRevision(prisma, updatedUtil, "2026-11");
+
+    const miscLine = await prisma.budgetLine.create({
+      data: {
+        userId: user.id,
+        name: "Miscellaneous",
+        categoryId: misc.id,
+        amount: 10_000_000n,
+        frequency: "monthly",
+        paymentMethod: "cash",
+        fundingAccountId: account.id,
+        normalizedMonthly: 10_000_000n,
+      },
+    });
+    await recordBudgetLineRevision(prisma, miscLine, "2026-11");
+
+    await recordBudgetLineDeletion(prisma, gymLine, "2026-11");
+    await prisma.budgetLine.delete({ where: { id: gymLine.id } });
+
+    // Record a late transaction in 2026-10 after the 2026-11 edits.
+    await prisma.transaction.create({
+      data: {
+        accountId: account.id,
+        amount: -750_000n,
+        occurredAt: new Date(2026, 9, 15),
+        categoryId: utilities.id,
+        status: "confirmed",
+      },
+    });
+
+    // 2026-10 must still see Utilities = 8,000, Gym = 5,000, NO Misc, and live spent = 7,500.
+    const oct = await budgetVsActual(user.id, "2026-10", new Date(2026, 9, 1), new Date(2026, 10, 1));
+    const octByName = Object.fromEntries(oct.map((r) => [r.name, r]));
+    expect(octByName.Utilities).toMatchObject({ budgeted: 800_000, spent: 750_000 });
+    expect(octByName.Gym).toMatchObject({ budgeted: 500_000, spent: 0 });
+    expect(octByName.Miscellaneous).toBeUndefined();
+
+    // Category drill-down helper agrees with 2026-10's snapshot.
+    const octUtil = await getCategoryBudgetForPeriod(user.id, "2026-10", utilities.id);
+    expect(octUtil.budgeted).toBe(800_000);
+    expect(octUtil.lines.map((l) => l.name)).toEqual(["JPS"]);
+
+    // 2026-11 sees Utilities = 10,000, Misc = 100,000, and NO Gym.
+    const nov = await budgetVsActual(user.id, "2026-11", new Date(2026, 10, 1), new Date(2026, 11, 1));
+    const novByName = Object.fromEntries(nov.map((r) => [r.name, r]));
+    expect(novByName.Utilities).toMatchObject({ budgeted: 1_000_000, spent: 0 });
+    expect(novByName.Miscellaneous).toMatchObject({ budgeted: 10_000_000, spent: 0 });
+    expect(novByName.Gym).toBeUndefined();
+
+    // Dashboard multi-period helper sums each month's historical budget.
+    const octNovTotal = await plannedExpensesForPeriods(user.id, ["2026-10", "2026-11"], "JMD", "JMD");
+    expect(octNovTotal).toBe(800_000 + 500_000 + 1_000_000 + 10_000_000);
+  });
+
+  it("supports manual overrides on past periods and rejects current periods", async () => {
+    const user = await createTestUser();
+    const account = await prisma.account.create({
+      data: { userId: user.id, name: "NCB", type: "checking", currency: "JMD", openingBalance: 0n, currentBalance: 0n },
+    });
+    const utilities = await prisma.category.create({
+      data: { userId: user.id, name: "Utilities", kind: "expense" },
+    });
+    const line = await prisma.budgetLine.create({
+      data: {
+        userId: user.id,
+        name: "JPS",
+        categoryId: utilities.id,
+        amount: 1_000_000n,
+        frequency: "monthly",
+        paymentMethod: "cash",
+        fundingAccountId: account.id,
+        normalizedMonthly: 1_000_000n,
+      },
+    });
+    await recordBudgetLineRevision(prisma, line, "2026-09");
+
+    // Current period ("2026-11" as of 2026-11-28) cannot be overridden.
+    const rejected = await setPeriodBudgetOverride(
+      user.id,
+      "2026-11",
+      utilities.id,
+      800_000,
+      new Date(2026, 10, 28)
+    );
+    expect(rejected.ok).toBe(false);
+
+    // Past period ("2026-10") can be adjusted and then reset.
+    const adjusted = await setPeriodBudgetOverride(
+      user.id,
+      "2026-10",
+      utilities.id,
+      800_000,
+      new Date(2026, 10, 28)
+    );
+    expect(adjusted.ok).toBe(true);
+
+    const octAdjusted = await budgetVsActual(user.id, "2026-10", new Date(2026, 9, 1), new Date(2026, 10, 1));
+    expect(octAdjusted[0]).toMatchObject({ budgeted: 800_000, overridden: true });
+
+    // Setting override to 0 hides a zero-spend category and persists the 0 override.
+    await setPeriodBudgetOverride(user.id, "2026-10", utilities.id, 0, new Date(2026, 10, 28));
+    const octHidden = await budgetVsActual(user.id, "2026-10", new Date(2026, 9, 1), new Date(2026, 10, 1));
+    expect(octHidden).toHaveLength(0);
+
+    // Resetting override restores the saved revision (1,000,000).
+    await setPeriodBudgetOverride(user.id, "2026-10", utilities.id, null, new Date(2026, 10, 28));
+    const octReset = await budgetVsActual(user.id, "2026-10", new Date(2026, 9, 1), new Date(2026, 10, 1));
+    expect(octReset[0]).toMatchObject({ budgeted: 1_000_000, overridden: false });
   });
 });
 

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Lock } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { BUDGET_LINE_INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { toAccountDTO } from "@/lib/accounts";
@@ -90,6 +91,7 @@ export default async function BudgetPage(props: {
   const surplus = plannedIncome - reportingExpenses;
 
   const actualRows = await budgetVsActual(userId, selectedMonth, period.start, period.end);
+  const isPast = selectedMonth < currentLabel;
 
   return (
     <div className="space-y-8">
@@ -131,9 +133,16 @@ export default async function BudgetPage(props: {
 
       <section>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">
-            Budget vs actual
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">
+              Budget vs actual
+            </h2>
+            {isPast && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-border-strong px-2 py-0.5 text-[11px] font-medium text-muted">
+                <Lock size={11} aria-hidden /> Saved budget
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2 text-sm">
             <Link
               href={`/budget?month=${shiftBudgetPeriod(selectedMonth, -1)}`}
@@ -162,8 +171,18 @@ export default async function BudgetPage(props: {
             </Link>
           </div>
         </div>
+        {isPast && (
+          <p className="text-xs text-muted mb-3">
+            Past period — changes to budget lines below apply from {currentLabel} onward. Click the pencil to adjust a category for {selectedMonth}.
+          </p>
+        )}
         <div className="card p-0! overflow-hidden">
-          <BudgetActualTable rows={actualRows} currency={REPORTING_CURRENCY} period={selectedMonth} />
+          <BudgetActualTable
+            rows={actualRows}
+            currency={REPORTING_CURRENCY}
+            period={selectedMonth}
+            isPast={isPast}
+          />
         </div>
       </section>
 

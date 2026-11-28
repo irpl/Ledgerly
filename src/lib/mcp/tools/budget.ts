@@ -8,6 +8,7 @@ import { budgetVsActual } from "@/lib/analytics";
 import { isoToDateColumn } from "@/lib/bills-shared";
 import { dueDateInput } from "@/lib/validation";
 import { billFieldChanges, getBills } from "@/lib/bills";
+import { recordBudgetLineDeletion, recordBudgetLineRevision } from "@/lib/budget-history";
 import { minorToMajor, majorToMinor } from "@/lib/money";
 import {
   formatBudgetPeriod,
@@ -155,23 +156,27 @@ export const createBudgetLine = defineTool({
     if (conflict) throw new ToolError(conflict);
     const amountMinor = majorToMinor(args.amount);
 
-    const line = await prisma.budgetLine.create({
-      data: {
-        userId: ctx.userId,
-        name: args.name,
-        categoryId: args.categoryId,
-        amount: BigInt(amountMinor),
-        frequency: args.frequency,
-        paymentMethod: args.paymentMethod,
-        fundingAccountId: args.fundingAccountId,
-        normalizedMonthly: BigInt(normalizedMonthly(amountMinor, args.frequency)),
-        active: args.active,
-        loanAccountId,
-        loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, args.countPastTransactions),
-        dueDate: args.dueDate ? isoToDateColumn(args.dueDate) : null,
-        billMatch: args.billMatch || null,
-      },
-      include: BUDGET_INCLUDE,
+    const line = await prisma.$transaction(async (tx) => {
+      const created = await tx.budgetLine.create({
+        data: {
+          userId: ctx.userId,
+          name: args.name,
+          categoryId: args.categoryId,
+          amount: BigInt(amountMinor),
+          frequency: args.frequency,
+          paymentMethod: args.paymentMethod,
+          fundingAccountId: args.fundingAccountId,
+          normalizedMonthly: BigInt(normalizedMonthly(amountMinor, args.frequency)),
+          active: args.active,
+          loanAccountId,
+          loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, args.countPastTransactions),
+          dueDate: args.dueDate ? isoToDateColumn(args.dueDate) : null,
+          billMatch: args.billMatch || null,
+        },
+        include: BUDGET_INCLUDE,
+      });
+      await recordBudgetLineRevision(tx, created);
+      return created;
     });
     if (loanAccountId) await resyncLoanCategories(ctx.userId, [line.categoryId]);
     return { budgetLine: budgetLineView(line) };
@@ -182,8 +187,9 @@ export const updateBudgetLine = defineTool({
   name: "update_budget_line",
   title: "Update budget line",
   description:
-    "Change a budget line. Editing the amount or frequency recomputes the monthly equivalent. Set `active` to " +
-    "false to pause a line — it keeps its history but stops counting toward the plan.",
+    "Change a budget line from the current budget period onward — earlier periods keep their saved allocations. " +
+    "Editing the amount or frequency recomputes the monthly equivalent. Set `active` to false to pause a line — " +
+    "it keeps its history but stops counting toward the current plan.",
   readOnly: false,
   inputSchema: z.object({
     budgetLineId: z.string(),
@@ -229,26 +235,33 @@ export const updateBudgetLine = defineTool({
       args.amount !== undefined ? majorToMinor(args.amount) : Number(existing.amount);
     const nextFrequency = args.frequency ?? existing.frequency;
 
-    const line = await prisma.budgetLine.update({
-      where: { id: existing.id },
-      data: {
-        name: args.name,
-        categoryId: args.categoryId,
-        amount: args.amount !== undefined ? BigInt(nextAmount) : undefined,
-        frequency: args.frequency,
-        paymentMethod: args.paymentMethod,
-        fundingAccountId: args.fundingAccountId,
-        normalizedMonthly: BigInt(normalizedMonthly(nextAmount, nextFrequency)),
-        active: args.active,
-        loanAccountId: nextLoanAccountId,
-        loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, args.countPastTransactions),
-        ...(await billFieldChanges(existing, {
-          dueDate: args.dueDate === undefined ? undefined : args.dueDate ? isoToDateColumn(args.dueDate) : null,
+    const billChanges = await billFieldChanges(existing, {
+      dueDate:
+        args.dueDate === undefined ? undefined : args.dueDate ? isoToDateColumn(args.dueDate) : null,
+      frequency: args.frequency,
+      billMatch: args.billMatch === undefined ? undefined : args.billMatch || null,
+    });
+
+    const line = await prisma.$transaction(async (tx) => {
+      const updated = await tx.budgetLine.update({
+        where: { id: existing.id },
+        data: {
+          name: args.name,
+          categoryId: args.categoryId,
+          amount: args.amount !== undefined ? BigInt(nextAmount) : undefined,
           frequency: args.frequency,
-          billMatch: args.billMatch === undefined ? undefined : args.billMatch || null,
-        })),
-      },
-      include: BUDGET_INCLUDE,
+          paymentMethod: args.paymentMethod,
+          fundingAccountId: args.fundingAccountId,
+          normalizedMonthly: BigInt(normalizedMonthly(nextAmount, nextFrequency)),
+          active: args.active,
+          loanAccountId: nextLoanAccountId,
+          loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, args.countPastTransactions),
+          ...billChanges,
+        },
+        include: BUDGET_INCLUDE,
+      });
+      await recordBudgetLineRevision(tx, updated);
+      return updated;
     });
     if (existing.loanAccountId || nextLoanAccountId) {
       await resyncLoanCategories(ctx.userId, [existing.categoryId, nextCategoryId]);
@@ -261,8 +274,8 @@ export const deleteBudgetLine = defineTool({
   name: "delete_budget_line",
   title: "Delete budget line",
   description:
-    "Remove a budget line from the plan. Transactions are untouched — this only changes what is planned. " +
-    "To keep the line for later, update it with active=false instead.",
+    "Remove a budget line from the current period onward. Transactions and earlier periods' saved budgets are " +
+    "untouched. To keep the line for later, update it with active=false instead.",
   readOnly: false,
   destructive: true,
   inputSchema: z.object({ budgetLineId: z.string() }),
@@ -271,7 +284,10 @@ export const deleteBudgetLine = defineTool({
       where: { id: args.budgetLineId, userId: ctx.userId },
     });
     if (!existing) throw new ToolError(`No budget line with id "${args.budgetLineId}".`);
-    await prisma.budgetLine.delete({ where: { id: existing.id } });
+    await prisma.$transaction(async (tx) => {
+      await recordBudgetLineDeletion(tx, existing);
+      await tx.budgetLine.delete({ where: { id: existing.id } });
+    });
     if (existing.loanAccountId) await resyncLoanCategories(ctx.userId, [existing.categoryId]);
     return { deleted: true, name: existing.name };
   },
@@ -405,9 +421,10 @@ export const getBudgetVsActual = defineTool({
   name: "get_budget_vs_actual",
   title: "Budget vs actual",
   description:
-    "Planned versus actual spending per category for one budget period. Periods follow the user's own anchor " +
-    "day (Settings → Budget period), so they are not always calendar months — the returned range says exactly " +
-    "what was measured. Only confirmed, non-transfer expenses count as actual.",
+    "Planned versus actual spending per category for one budget period. Past periods keep the budget allocations " +
+    "that were active in that period (later edits to budget lines only apply from the current period onward). " +
+    "Periods follow the user's own anchor day (Settings → Budget period), so they are not always calendar months " +
+    "— the returned range says exactly what was measured. Only confirmed, non-transfer expenses count as actual.",
   readOnly: true,
   inputSchema: z.object({
     period: z
@@ -418,21 +435,23 @@ export const getBudgetVsActual = defineTool({
   }),
   handler: async (args, ctx) => {
     const startDay = await requireBudgetStartDay(ctx);
+    const currentPeriod = resolveBudgetPeriod(startDay);
     const period = args.period
       ? parseBudgetPeriodLabel(args.period, startDay)
-      : resolveBudgetPeriod(startDay);
+      : currentPeriod;
     if (!period) throw new ToolError('`period` must look like "2026-09".');
 
     // budgetVsActual also materializes the period's BudgetPeriodActual snapshot,
     // exactly as opening /budget in the web app does. That write is derived data
-    // — recomputed from the same transactions on every call — so the tool is
-    // still annotated read-only and stays open to read-scoped tokens.
+    // — recomputed from the same transactions and revisions on every call — so
+    // the tool is still annotated read-only and stays open to read-scoped tokens.
     const rows = await budgetVsActual(ctx.userId, period.label, period.start, period.end);
     const budgeted = rows.reduce((sum, r) => sum + minorToMajor(r.budgeted), 0);
     const spent = rows.reduce((sum, r) => sum + minorToMajor(r.spent), 0);
 
     return {
       period: period.label,
+      isHistorical: period.label < currentPeriod.label,
       range: formatBudgetPeriod(period),
       start: period.start.toISOString(),
       end: period.end.toISOString(),
@@ -442,6 +461,7 @@ export const getBudgetVsActual = defineTool({
         budgeted: minorToMajor(r.budgeted),
         spent: minorToMajor(r.spent),
         remaining: Number((minorToMajor(r.budgeted) - minorToMajor(r.spent)).toFixed(2)),
+        overridden: Boolean(r.overridden),
       })),
       totals: {
         budgeted: Number(budgeted.toFixed(2)),

@@ -130,7 +130,10 @@ const EXPORTERS: Record<
   },
   "budget-actuals": async (userId) => {
     const items = await prisma.budgetPeriodActual.findMany({
-      where: { category: { userId } },
+      where: {
+        category: { userId },
+        OR: [{ budgeted: { gt: 0n } }, { spent: { gt: 0n } }],
+      },
       include: { category: true },
       orderBy: [{ periodLabel: "asc" }, { categoryId: "asc" }],
     });

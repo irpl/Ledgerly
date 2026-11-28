@@ -1,7 +1,11 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ChevronRight, Pencil, Check, X, RotateCcw } from "lucide-react";
 import { LINE_COLOR, CRITICAL_COLOR } from "@/lib/chart-colors";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, minorToMajor } from "@/lib/money";
 import type { BudgetActualRow } from "@/lib/analytics";
 
 /**
@@ -10,20 +14,77 @@ import type { BudgetActualRow } from "@/lib/analytics";
  * its own column so the money columns stay scannable. Nominal rows share one
  * hue; over-budget switches to the status color and is always paired with a text
  * label, never color alone. Each category links to its transactions for `period`.
+ *
+ * When `isPast` is true, budgeted figures are frozen from that period's saved
+ * budget lines; the user can optionally adjust or reset a single category for
+ * that past period via an inline control.
  */
 export function BudgetActualTable({
   rows,
   currency,
   period,
+  isPast = false,
 }: {
   rows: BudgetActualRow[];
   currency: string;
   period: string;
+  isPast?: boolean;
 }) {
+  const router = useRouter();
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function startEdit(row: BudgetActualRow) {
+    setEditingId(row.categoryId);
+    setDraft(minorToMajor(row.budgeted).toFixed(2));
+    setError(null);
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setDraft("");
+    setError(null);
+  }
+
+  async function saveOverride(categoryId: string, budgeted: number | null) {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/budget/actuals", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ period, categoryId, budgeted }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setError(body?.error ?? "Could not save adjustment.");
+        return;
+      }
+      setEditingId(null);
+      setDraft("");
+      router.refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submitDraft(categoryId: string) {
+    const parsed = parseFloat(draft);
+    if (Number.isNaN(parsed) || parsed < 0) {
+      setError("Enter 0 or a positive amount.");
+      return;
+    }
+    void saveOverride(categoryId, parsed);
+  }
+
   if (rows.length === 0) {
     return (
       <p className="p-4 text-sm text-muted">
-        Nothing to compare for this month — add budget lines or record expenses.
+        {isPast
+          ? "No budget or spending recorded for this period."
+          : "Nothing to compare for this month — add budget lines or record expenses."}
       </p>
     );
   }
@@ -35,7 +96,29 @@ export function BudgetActualTable({
 
   return (
     <>
-      <MobileList rows={rows} totals={totals} currency={currency} period={period} />
+      {error && (
+        <div
+          role="alert"
+          className="px-4 py-2 text-xs border-b border-border-subtle text-danger bg-danger/10"
+        >
+          {error}
+        </div>
+      )}
+      <MobileList
+        rows={rows}
+        totals={totals}
+        currency={currency}
+        period={period}
+        isPast={isPast}
+        editingId={editingId}
+        draft={draft}
+        busy={busy}
+        onDraftChange={setDraft}
+        onStartEdit={startEdit}
+        onCancelEdit={cancelEdit}
+        onSubmitDraft={submitDraft}
+        onReset={(categoryId) => void saveOverride(categoryId, null)}
+      />
       <div className="hidden lg:block overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -55,6 +138,7 @@ export function BudgetActualTable({
               const noBudget = row.budgeted === 0;
               const pct = noBudget ? 100 : Math.min(100, (row.spent / row.budgeted) * 100);
               const remaining = row.budgeted - row.spent;
+              const editing = isPast && editingId === row.categoryId;
               return (
                 <tr
                   key={row.categoryId}
@@ -69,10 +153,85 @@ export function BudgetActualTable({
                     </Link>
                   </td>
                   <td className="p-3 text-right amount whitespace-nowrap">
-                    {noBudget ? (
-                      <span className="text-muted">no budget</span>
+                    {editing ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          submitDraft(row.categoryId);
+                        }}
+                        className="inline-flex items-center justify-end gap-1.5"
+                      >
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          inputMode="decimal"
+                          value={draft}
+                          onChange={(e) => setDraft(e.target.value)}
+                          disabled={busy}
+                          autoFocus
+                          aria-label={`Budgeted amount for ${row.name} in ${period}`}
+                          className="input amount w-28 py-1! px-2! text-right text-xs"
+                        />
+                        <button
+                          type="submit"
+                          disabled={busy}
+                          className="btn-ghost p-1.5! text-accent"
+                          aria-label="Save adjustment"
+                          title="Save"
+                        >
+                          <Check size={14} aria-hidden />
+                        </button>
+                        {row.overridden && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void saveOverride(row.categoryId, null)}
+                            className="btn-ghost p-1.5! text-muted"
+                            aria-label="Reset to saved budget"
+                            title="Reset to saved budget"
+                          >
+                            <RotateCcw size={14} aria-hidden />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={cancelEdit}
+                          className="btn-ghost p-1.5! text-muted"
+                          aria-label="Cancel"
+                          title="Cancel"
+                        >
+                          <X size={14} aria-hidden />
+                        </button>
+                      </form>
                     ) : (
-                      formatMoney(row.budgeted, currency, { code: false })
+                      <span className="inline-flex items-center justify-end gap-1.5">
+                        {noBudget ? (
+                          <span className="text-muted">no budget</span>
+                        ) : (
+                          formatMoney(row.budgeted, currency, { code: false })
+                        )}
+                        {row.overridden && (
+                          <span
+                            className="text-[10px] font-sans uppercase tracking-wide text-muted border border-border-subtle rounded px-1 py-0.5"
+                            title="Manually adjusted for this period"
+                          >
+                            adj
+                          </span>
+                        )}
+                        {isPast && (
+                          <button
+                            type="button"
+                            onClick={() => startEdit(row)}
+                            className="cursor-pointer rounded p-1 text-muted hover:text-foreground hover:bg-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary transition-colors duration-150"
+                            aria-label={`Adjust ${row.name} budget for ${period}`}
+                            title={`Adjust ${period} budget`}
+                          >
+                            <Pencil size={12} aria-hidden />
+                          </button>
+                        )}
+                      </span>
                     )}
                   </td>
                   <td className="p-3 text-right amount whitespace-nowrap">
@@ -147,11 +306,29 @@ function MobileList({
   totals,
   currency,
   period,
+  isPast,
+  editingId,
+  draft,
+  busy,
+  onDraftChange,
+  onStartEdit,
+  onCancelEdit,
+  onSubmitDraft,
+  onReset,
 }: {
   rows: BudgetActualRow[];
   totals: { budgeted: number; spent: number };
   currency: string;
   period: string;
+  isPast: boolean;
+  editingId: string | null;
+  draft: string;
+  busy: boolean;
+  onDraftChange: (value: string) => void;
+  onStartEdit: (row: BudgetActualRow) => void;
+  onCancelEdit: () => void;
+  onSubmitDraft: (categoryId: string) => void;
+  onReset: (categoryId: string) => void;
 }) {
   const money = (minor: number) => formatMoney(minor, currency, { code: false });
   const totalLeft = totals.budgeted - totals.spent;
@@ -164,11 +341,12 @@ function MobileList({
           const noBudget = row.budgeted === 0;
           const pct = noBudget ? 100 : Math.min(100, (row.spent / row.budgeted) * 100);
           const remaining = row.budgeted - row.spent;
+          const editing = isPast && editingId === row.categoryId;
           return (
-            <li key={row.categoryId}>
+            <li key={row.categoryId} className="p-4 space-y-2">
               <Link
                 href={categoryHref(row.categoryId, period)}
-                className="block p-4 space-y-2 cursor-pointer transition-colors duration-150 hover:bg-surface-raised active:bg-surface-raised"
+                className="block space-y-2 cursor-pointer transition-colors duration-150"
               >
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="font-medium truncate">{row.name}</span>
@@ -190,7 +368,17 @@ function MobileList({
                 <div className="flex items-baseline justify-between gap-3 text-xs">
                   <span className="text-muted">
                     <span className="amount text-foreground">{money(row.spent)}</span>
-                    {!noBudget && <> of <span className="amount">{money(row.budgeted)}</span></>}
+                    {!noBudget && (
+                      <>
+                        {" "}
+                        of <span className="amount">{money(row.budgeted)}</span>
+                      </>
+                    )}
+                    {row.overridden && (
+                      <span className="ml-1.5 text-[10px] uppercase tracking-wide border border-border-subtle rounded px-1 py-0.5">
+                        adj
+                      </span>
+                    )}
                   </span>
                   {!noBudget && (
                     <span className="amount shrink-0">
@@ -205,6 +393,68 @@ function MobileList({
                   )}
                 </div>
               </Link>
+              {isPast && (
+                editing ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      onSubmitDraft(row.categoryId);
+                    }}
+                    className="flex items-center gap-1.5 pt-1"
+                  >
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      inputMode="decimal"
+                      value={draft}
+                      onChange={(e) => onDraftChange(e.target.value)}
+                      disabled={busy}
+                      autoFocus
+                      aria-label={`Budgeted amount for ${row.name} in ${period}`}
+                      className="input amount flex-1 py-1! px-2! text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="btn-ghost p-1.5! text-accent"
+                      aria-label="Save adjustment"
+                    >
+                      <Check size={14} aria-hidden />
+                    </button>
+                    {row.overridden && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onReset(row.categoryId)}
+                        className="btn-ghost p-1.5! text-muted"
+                        aria-label="Reset to saved budget"
+                      >
+                        <RotateCcw size={14} aria-hidden />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={onCancelEdit}
+                      className="btn-ghost p-1.5! text-muted"
+                      aria-label="Cancel"
+                    >
+                      <X size={14} aria-hidden />
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => onStartEdit(row)}
+                      className="inline-flex items-center gap-1 text-xs text-muted hover:text-foreground cursor-pointer transition-colors duration-150"
+                    >
+                      <Pencil size={12} aria-hidden /> Adjust budget
+                    </button>
+                  </div>
+                )
+              )}
             </li>
           );
         })}

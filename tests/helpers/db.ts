@@ -11,6 +11,7 @@ export async function resetDb() {
   await prisma.rawEmail.deleteMany();
   await prisma.parserRule.deleteMany();
   await prisma.budgetPeriodActual.deleteMany();
+  await prisma.budgetLineRevision.deleteMany();
   await prisma.budgetLine.deleteMany();
   await prisma.vendor.deleteMany();
   await prisma.incomePlan.deleteMany();

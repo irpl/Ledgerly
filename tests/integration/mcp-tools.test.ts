@@ -310,6 +310,34 @@ describe("MCP tools: budget", () => {
     expect(String(refused.error)).toContain("budget line");
     expect(await prisma.category.count()).toBe(1);
   });
+
+  it("keeps past budget periods unaffected when creating or editing budget lines via MCP", async () => {
+    const ctx = await contextFor();
+    const account = await ok(ctx, "create_account", { name: "Chequing", type: "checking" });
+    const category = await ok(ctx, "create_category", { name: "Miscellaneous", kind: "expense" });
+
+    await ok(ctx, "create_budget_line", {
+      name: "Misc buffer",
+      categoryId: (category.category as { id: string }).id,
+      amount: 100000,
+      frequency: "monthly",
+      paymentMethod: "cash",
+      fundingAccountId: (account.account as { id: string }).id,
+    });
+
+    // Current period sees the new line.
+    const current = await ok(ctx, "get_budget_vs_actual");
+    expect(current.isHistorical).toBe(false);
+    expect((current.rows as { category: string; budgeted: number }[])[0]).toMatchObject({
+      category: "Miscellaneous",
+      budgeted: 100000,
+    });
+
+    // An earlier period must not receive the newly added line retroactively.
+    const past = await ok(ctx, "get_budget_vs_actual", { period: "2025-01" });
+    expect(past.isHistorical).toBe(true);
+    expect(past.rows).toEqual([]);
+  });
 });
 
 describe("MCP tools: access control", () => {

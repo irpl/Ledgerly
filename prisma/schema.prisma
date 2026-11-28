@@ -34,8 +34,9 @@ model User {
   categories       Category[]
   vendors          Vendor[]
   parserRules      ParserRule[]
-  budgetLines      BudgetLine[]
-  incomePlans      IncomePlan[]
+  budgetLines         BudgetLine[]
+  budgetLineRevisions BudgetLineRevision[]
+  incomePlans         IncomePlan[]
   rawEmails        RawEmail[]
   forwardAddresses ForwardAddress[]
   apiTokens        ApiToken[]
@@ -115,10 +116,11 @@ model Account {
 
   loanDetails     LoanDetails?
   transactions    Transaction[]
-  budgetLines     BudgetLine[]  @relation("BudgetLineFunding")
+  budgetLines         BudgetLine[]         @relation("BudgetLineFunding")
   // Budget lines whose spending pays this loan down (see src/lib/loan-links.ts).
-  loanBudgetLines BudgetLine[]  @relation("BudgetLineLoan")
-  parserRules     ParserRule[]
+  loanBudgetLines     BudgetLine[]         @relation("BudgetLineLoan")
+  budgetLineRevisions BudgetLineRevision[] @relation("BudgetLineRevisionFunding")
+  parserRules         ParserRule[]
 
   @@index([userId])
 }
@@ -184,10 +186,11 @@ model Category {
   icon      String?
   isDefault Boolean      @default(false)
 
-  transactions  Transaction[]
-  budgetLines   BudgetLine[]
-  vendors       Vendor[]
-  periodActuals BudgetPeriodActual[]
+  transactions        Transaction[]
+  budgetLines         BudgetLine[]
+  budgetLineRevisions BudgetLineRevision[]
+  vendors             Vendor[]
+  periodActuals       BudgetPeriodActual[]
 
   @@unique([userId, name, kind])
 }
@@ -307,13 +310,43 @@ model BillMark {
   @@unique([budgetLineId, dueDate])
 }
 
+// Effective-period history of each budget line. Creating, editing, pausing,
+// resuming or deleting a budget line records a revision for the user's current
+// budget period so closed periods keep the allocations they originally had.
+model BudgetLineRevision {
+  id                String          @id @default(cuid())
+  userId            String
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Plain id (no cascading FK to BudgetLine) so deleting a line keeps its history.
+  budgetLineId      String
+  // Budget period label ("YYYY-MM") from which this state applies until a later revision.
+  effectivePeriod   String
+  name              String
+  categoryId        String
+  category          Category        @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  amount            BigInt
+  frequency         BudgetFrequency
+  paymentMethod     PaymentMethod
+  fundingAccountId  String?
+  fundingAccount    Account?        @relation("BudgetLineRevisionFunding", fields: [fundingAccountId], references: [id], onDelete: SetNull)
+  normalizedMonthly BigInt
+  active            Boolean         @default(true)
+  createdAt         DateTime        @default(now())
+
+  @@unique([budgetLineId, effectivePeriod])
+  @@index([userId, effectivePeriod])
+}
+
 model BudgetPeriodActual {
-  id          String   @id @default(cuid())
-  periodLabel String // e.g. "2025-06"
-  categoryId  String
-  category    Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
-  budgeted    BigInt
-  spent       BigInt
+  id             String   @id @default(cuid())
+  periodLabel    String // e.g. "2025-06"
+  categoryId     String
+  category       Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  budgeted       BigInt
+  spent          BigInt
+  // Optional manual override for a past period's budgeted amount (minor units).
+  // Null means `budgeted` is computed from BudgetLineRevision as of `periodLabel`.
+  budgetOverride BigInt?
 
   @@unique([periodLabel, categoryId])
 }
