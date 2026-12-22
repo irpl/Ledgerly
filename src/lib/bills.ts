@@ -83,11 +83,17 @@ export async function getBills(userId: string, todayISO: string = localDate()): 
       marks: line.billMarks.map((m) => dayFromISO(dateColumnToISO(m.dueDate))),
       today,
     });
-    const paid = schedule.occurrences.filter(
-      (o) => o.paidBy !== null && o.day < schedule.nextUnpaid
-    );
-    const last = paid.length > 0 ? paid[paid.length - 1] : null;
-    const lastTx = last && last.paidBy !== "mark" ? own.find((p) => p.id === last.paidBy) : null;
+    const paid = schedule.occurrences
+      .filter((o) => o.paidBy !== null)
+      .map((o) => {
+        const tx = own.find((p) => p.id === o.paidBy);
+        return {
+          date: isoFromDay(o.day),
+          byMark: o.paidBy === "mark",
+          paidOn: tx ? localDate(tx.occurredAt) : null,
+        };
+      });
+    const nextUnpaid = isoFromDay(schedule.nextUnpaid);
     return {
       budgetLineId: line.id,
       name: line.name,
@@ -95,18 +101,14 @@ export async function getBills(userId: string, todayISO: string = localDate()): 
       currency: line.fundingAccount.currency,
       frequency,
       billMatch: match,
-      nextUnpaid: isoFromDay(schedule.nextUnpaid),
+      nextUnpaid,
       due: schedule.due
         .slice(-MAX_DUE_LISTED)
         .map((d) => ({ date: isoFromDay(d.day), overdue: d.overdue })),
       dueCount: schedule.due.length,
-      lastPaid: last
-        ? {
-            date: isoFromDay(last.day),
-            byMark: last.paidBy === "mark",
-            paidOn: lastTx ? localDate(lastTx.occurredAt) : null,
-          }
-        : null,
+      lastPaid: paid.filter((p) => p.date < nextUnpaid).at(-1) ?? null,
+      firstDue: dateColumnToISO(line.dueDate!),
+      paid,
     };
   });
 }

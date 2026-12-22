@@ -88,6 +88,8 @@ describe("bill reminders", () => {
     expect(bill.due).toEqual([]);
     expect(bill.nextUnpaid).toBe("2026-12-25");
     expect(bill.lastPaid).toEqual({ date: "2026-11-25", byMark: false, paidOn: "2026-11-23" });
+    expect(bill.firstDue).toBe("2026-11-25");
+    expect(bill.paid).toEqual([bill.lastPaid]);
   });
 
   it("matches on the description when the transaction has no vendor", async () => {

@@ -306,7 +306,8 @@ export const listBills = defineTool({
   handler: async (_args, ctx) => {
     const bills = await getBills(ctx.userId);
     return {
-      bills: bills.map((b) => ({ ...b, amount: minorToMajor(b.amount) })),
+      // The full paid history is for the dashboard calendar; lastPaid is enough here.
+      bills: bills.map((b) => ({ ...b, paid: undefined, amount: minorToMajor(b.amount) })),
       /** Bills with at least one date overdue or due within the next few days. */
       needingAttention: bills.filter((b) => b.dueCount > 0).length,
     };

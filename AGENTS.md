@@ -66,7 +66,8 @@ Themes (Settings → Theme): the default above plus Bisexual, Pink and Monokai S
   `src/lib/bills-shared.ts`), never stored, so transaction edits/deletes need no hook.
   Oldest payment settles the oldest open due date; a payment reaches at most one period
   ahead; payments from the cycle before the first due date are ignored.
-- Shown on the dashboard (Bills card) and as a count on the Dashboard nav item (computed
+- Shown on the dashboard (Bills card: a month calendar built by `billsInMonth`, with
+  the bills needing payment beside it until a day is picked) and as a count on the Dashboard nav item (computed
   in `src/app/(app)/layout.tsx`). MCP: `list_bills`, plus `dueDate`/`billMatch` on the
   budget-line tools. Calendar days are handled as day numbers, not instants.
 

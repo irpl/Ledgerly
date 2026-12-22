@@ -188,8 +188,58 @@ export type BillDTO = {
   /** How many unpaid dates need attention in all, including any not listed. */
   dueCount: number;
   /** The latest due date that is paid, and how. */
-  lastPaid: { date: string; byMark: boolean; paidOn: string | null } | null;
+  lastPaid: PaidDate | null;
+  /** The first due date; later ones follow `frequency`. */
+  firstDue: string;
+  /** Every paid due date, oldest first. */
+  paid: PaidDate[];
 };
+
+export type PaidDate = {
+  /** The due date that was paid. */
+  date: string;
+  /** Ticked off by hand rather than matched to a payment. */
+  byMark: boolean;
+  /** The day the matching payment was made, or null for a manual tick. */
+  paidOn: string | null;
+};
+
+export type BillOnDay = {
+  bill: BillDTO;
+  /** The due date. */
+  date: string;
+  status: "overdue" | "due" | "upcoming" | "paid";
+  /** Set when status is "paid". */
+  paid: PaidDate | null;
+};
+
+/** Every due date falling in a month ("YYYY-MM"), in date order: the bills calendar. */
+export function billsInMonth(bills: BillDTO[], month: string, todayISO: string): BillOnDay[] {
+  const today = dayFromISO(todayISO);
+  const start = dayFromISO(`${month}-01`);
+  const end = occurrence(start, "monthly", 1);
+  const found: BillOnDay[] = [];
+  for (const bill of bills) {
+    const first = dayFromISO(bill.firstDue);
+    const paidByDate = new Map(bill.paid.map((p) => [p.date, p]));
+    for (let k = 0; ; k++) {
+      const day = occurrence(first, bill.frequency, k);
+      if (day >= end) break;
+      if (day < start) continue;
+      const date = isoFromDay(day);
+      const paid = paidByDate.get(date) ?? null;
+      const status = paid
+        ? "paid"
+        : day < today
+          ? "overdue"
+          : day <= today + BILL_LEAD_DAYS
+            ? "due"
+            : "upcoming";
+      found.push({ bill, date, status, paid });
+    }
+  }
+  return found.sort((a, b) => a.date.localeCompare(b.date));
+}
 
 /** "2026-11-25" → "Wed 25 Nov" (or "25 Nov 2027" when not this year). */
 export function formatDueDate(iso: string, todayISO: string): string {
