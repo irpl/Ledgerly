@@ -2,7 +2,8 @@
 
 /* Design system: dark-only OLED fintech (ui-ux-pro-max recommendation).
    Trust blue primary, profit green accent, deep slate surfaces. */
-:root {
+:root,
+[data-theme="default"] {
   --background: #0f172a;
   --foreground: #f1f5f9;
   --surface: #101a34;
@@ -19,6 +20,60 @@
   --positive: #34d399;
   --negative: #f87171;
   --warning: #fbbf24;
+  --button-text: #ffffff;
+  --chart-line: #3987e5;
+}
+
+/* Alternative themes, picked in Settings (src/lib/themes.ts). A variable
+   a theme leaves out keeps its default value. */
+
+/* Bi flag: pink #d60270, purple #9b4f96, blue #0038a8. */
+[data-theme="bisexual"] {
+  --background: #17102e;
+  --surface: #1d1539;
+  --surface-raised: #2a1f50;
+  --primary: #0038a8;
+  --primary-hover: #0a4bd0;
+  --secondary: #cf8fe0;
+  --accent: #d60270;
+  --accent-hover: #b0025c;
+  --text-muted: #b0a5d0;
+  --chart-line: #b86fc6;
+}
+
+[data-theme="pink"] {
+  --background: #260d1b;
+  --surface: #321427;
+  --surface-raised: #451d37;
+  --primary: #be185d;
+  --primary-hover: #9d174d;
+  --secondary: #f9a8d4;
+  --accent: #db2777;
+  --accent-hover: #be185d;
+  --text-muted: #d3a3bd;
+  --chart-line: #f472b6;
+}
+
+/* Dark half of https://t3themes.com/themes/monokai-studio/ */
+[data-theme="monokai"] {
+  --background: #272822;
+  --foreground: #f8f8f2;
+  --surface: #20211c;
+  --surface-raised: #34352d;
+  --primary: #ff4f8b;
+  --primary-hover: #ff76a6;
+  --secondary: #ffb0cc;
+  --accent: #ff4f8b;
+  --accent-hover: #ff76a6;
+  --destructive: #ff5c57;
+  --border-subtle: #3d3e35;
+  --border-strong: #49483e;
+  --text-muted: #b8b8ad;
+  --positive: #a6e22e;
+  --negative: #ff8a85;
+  --warning: #e6db74;
+  --button-text: #1b1c18;
+  --chart-line: #a6e22e;
 }
 
 @theme inline {
@@ -38,6 +93,7 @@
   --color-positive: var(--positive);
   --color-negative: var(--negative);
   --color-warning: var(--warning);
+  --color-button-text: var(--button-text);
   --font-sans: var(--font-fira-sans);
   --font-mono: var(--font-fira-code);
 }
@@ -46,6 +102,10 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-fira-sans), system-ui, sans-serif;
+}
+
+[data-theme="bisexual"] body {
+  background: linear-gradient(160deg, #3d0a33, #24133f 40% 60%, #0a1c52);
 }
 
 @utility card {
@@ -61,10 +121,10 @@ body {
   @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium cursor-pointer transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary disabled:opacity-50 disabled:cursor-not-allowed;
 }
 @utility btn-primary {
-  @apply btn bg-accent hover:bg-accent-hover text-white;
+  @apply btn bg-accent hover:bg-accent-hover text-button-text;
 }
 @utility btn-secondary {
-  @apply btn bg-primary hover:bg-primary-hover text-white;
+  @apply btn bg-primary hover:bg-primary-hover text-button-text;
 }
 @utility btn-ghost {
   @apply btn border border-border-strong text-foreground hover:bg-surface-raised;

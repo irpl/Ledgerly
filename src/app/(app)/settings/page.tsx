@@ -1,5 +1,5 @@
 import { Download } from "lucide-react";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/current-user";
@@ -10,6 +10,8 @@ import { BudgetPeriodForm } from "@/components/settings/budget-period-form";
 import { OtherSessions } from "@/components/settings/other-sessions";
 import { McpAccess } from "@/components/settings/mcp-access";
 import { UserManagement, type ManagedUser } from "@/components/settings/user-management";
+import { ThemePicker } from "@/components/settings/theme-picker";
+import { THEME_COOKIE, isThemeId } from "@/lib/themes";
 import { toApiTokenSummary } from "@/lib/api-tokens";
 
 export const dynamic = "force-dynamic";
@@ -58,6 +60,8 @@ export default async function SettingsPage() {
   const proto = requestHeaders.get("x-forwarded-proto") ?? "https";
   const mcpUrl = host ? `${proto}://${host}/api/mcp` : "/api/mcp";
 
+  const theme = (await cookies()).get(THEME_COOKIE)?.value;
+
   const isAdmin = user.role === "admin";
   const managedUsers: ManagedUser[] = isAdmin
     ? (
@@ -91,6 +95,13 @@ export default async function SettingsPage() {
           Profile
         </h2>
         <ProfileForm initialEmail={user.email} initialDisplayName={user.displayName} />
+      </section>
+
+      <section>
+        <h2 className="text-sm font-semibold text-muted uppercase tracking-wide mb-3">
+          Theme
+        </h2>
+        <ThemePicker initialTheme={isThemeId(theme) ? theme : "default"} />
       </section>
 
       <section>

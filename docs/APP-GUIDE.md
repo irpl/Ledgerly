@@ -357,8 +357,9 @@ message — all client-side, before you save.
 One section: **Export data (CSV backup)**. Each entity has a **CSV** download
 link (`/api/export?entity=…`): Transactions, Accounts, Loan details, Categories,
 Vendors, Budget lines, Income plan, Budget vs actual history, Parser rules, Raw
-emails. Amounts export in major units. No theme/profile/password UI (the app is
-hard-dark; reporting currency is the `REPORTING_CURRENCY` env var).
+emails. Amounts export in major units. A **Theme** picker switches this device
+between Default, Bisexual, Pink and Monokai Studio (all dark). Reporting currency
+is the `REPORTING_CURRENCY` env var.
 
 ### 5.13 PWA / offline / install
 - **Manifest** (`/manifest.webmanifest`): name "Ledgerly", standalone
