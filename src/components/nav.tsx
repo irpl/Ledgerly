@@ -81,7 +81,7 @@ export function SidebarNav({ version, badges = {} }: { version?: string; badges?
   return (
     <aside className="hidden md:flex md:flex-col w-56 shrink-0 border-r border-border-subtle p-4 gap-1 h-dvh sticky top-0 self-start overflow-y-auto">
       <div className="mb-4 px-2">
-        <div className="font-bold text-lg leading-tight">Ledgerly</div>
+        <div className="font-bold text-lg leading-tight tracking-tight">Ledgerly</div>
         {version && (
           <div className="text-xs text-muted amount">v{version}</div>
         )}
