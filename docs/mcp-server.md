@@ -74,6 +74,8 @@ Things worth knowing when reading the output:
   currencies — there is no FX conversion (spec §3.1 is still unbuilt).
 - **Transfers are not spending.** `create_transfer` writes both legs, and every
   income/expense rollup excludes them.
+- **Money back lowers spending.** An "in" transaction under an expense category
+  (a refund, a friend paying you back) reduces that category and is not income.
 - **Email-sourced transactions arrive `pending_review`** and do not move a
   balance until `confirm_transaction`.
 

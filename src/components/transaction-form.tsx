@@ -50,6 +50,9 @@ export function TransactionForm({
   const visibleCategories = categories.filter((c) =>
     direction === "out" ? c.kind !== "income" : c.kind !== "expense"
   );
+  // Money in under a spending category reduces what was spent there.
+  const paybackCategories =
+    direction === "in" ? categories.filter((c) => c.kind === "expense") : [];
 
   // Debounced vendor lookup for autocomplete.
   function onVendorChange(value: string) {
@@ -296,6 +299,15 @@ export function TransactionForm({
                 {c.name}
               </option>
             ))}
+            {paybackCategories.length > 0 && (
+              <optgroup label="Refund or payback (lowers spending)">
+                {paybackCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </div>
       </div>

@@ -3,6 +3,25 @@
 import { prisma } from "@/lib/prisma";
 import { monthLabel } from "@/lib/period";
 import { getBudgetLinesForPeriod } from "@/lib/budget-history";
+import type { Prisma } from "@/generated/prisma/client";
+
+/**
+ * Rows that make up "spending": money out, plus money in under an expense
+ * category (a refund or a friend paying you back), which reduces it.
+ */
+export const SPENDING_WHERE = {
+  OR: [{ amount: { lt: 0 } }, { category: { kind: "expense" } }],
+} satisfies Prisma.TransactionWhereInput;
+
+/** Add one row to income or expense, by the same rule as SPENDING_WHERE. */
+function addToTotals(
+  totals: { income: number; expense: number },
+  row: { amount: bigint; category: { kind: string } | null }
+) {
+  const amount = Number(row.amount);
+  if (amount < 0 || row.category?.kind === "expense") totals.expense -= amount;
+  else totals.income += amount;
+}
 
 export type MonthlyIncomeExpense = {
   month: string; // "2026-07"
@@ -27,7 +46,12 @@ export async function monthlyIncomeExpense(
       occurredAt: { gte: start },
       ...(accountId ? { accountId } : {}),
     },
-    select: { amount: true, occurredAt: true, account: { select: { currency: true } } },
+    select: {
+      amount: true,
+      occurredAt: true,
+      category: { select: { kind: true } },
+      account: { select: { currency: true } },
+    },
   });
 
   const byCurrency = new Map<string, Map<string, MonthlyIncomeExpense>>();
@@ -44,9 +68,7 @@ export async function monthlyIncomeExpense(
       bucket = { month: label, income: 0, expense: 0 };
       monthsMap.set(label, bucket);
     }
-    const amount = Number(row.amount);
-    if (amount >= 0) bucket.income += amount;
-    else bucket.expense += Math.abs(amount);
+    addToTotals(bucket, row);
   }
 
   // Fill empty months so the x-axis is continuous.
@@ -70,7 +92,7 @@ export type CategorySpend = {
   spent: number; // minor units, positive
 };
 
-/** Confirmed non-transfer expense totals per category in [start, end), grouped by currency. */
+/** Confirmed non-transfer spending, net of money back, per category in [start, end), grouped by currency. */
 export async function categorySpend(
   userId: string,
   start: Date,
@@ -82,7 +104,7 @@ export async function categorySpend(
       account: { userId },
       status: "confirmed",
       transferGroupId: null,
-      amount: { lt: 0 },
+      ...SPENDING_WHERE,
       occurredAt: { gte: start, lt: end },
       ...(accountId ? { accountId } : {}),
     },
@@ -112,14 +134,14 @@ export async function categorySpend(
       };
       catMap.set(key, entry);
     }
-    entry.spent += Math.abs(Number(row.amount));
+    entry.spent -= Number(row.amount);
   }
 
   const result = new Map<string, CategorySpend[]>();
   for (const [currency, catMap] of byCurrency) {
     result.set(
       currency,
-      [...catMap.values()].sort((a, b) => b.spent - a.spent)
+      [...catMap.values()].filter((c) => c.spent > 0).sort((a, b) => b.spent - a.spent)
     );
   }
   return result;
@@ -142,15 +164,17 @@ export async function periodTotals(
       occurredAt: { gte: start, lt: end },
       ...(accountId ? { accountId } : {}),
     },
-    select: { amount: true, account: { select: { currency: true } } },
+    select: {
+      amount: true,
+      category: { select: { kind: true } },
+      account: { select: { currency: true } },
+    },
   });
   const result = new Map<string, IncomeExpenseTotals>();
   for (const row of rows) {
     const currency = row.account.currency;
     const totals = result.get(currency) ?? { income: 0, expense: 0 };
-    const amount = Number(row.amount);
-    if (amount >= 0) totals.income += amount;
-    else totals.expense += Math.abs(amount);
+    addToTotals(totals, row);
     result.set(currency, totals);
   }
   return result;
@@ -211,7 +235,8 @@ export type BudgetActualRow = {
  * - budgeted = Σ normalizedMonthly of the category's budget lines active as of
  *   `periodLabel` (from BudgetLineRevision), unless a manual past-period
  *   `budgetOverride` is stored on BudgetPeriodActual.
- * - spent = Σ confirmed non-transfer expenses in [start, end).
+ * - spent = Σ confirmed non-transfer expenses in [start, end), less money back
+ *   in the same category, never below zero.
  * Rows are persisted into BudgetPeriodActual (preserving any overrides).
  */
 export async function budgetVsActual(userId: string, periodLabel: string, start: Date, end: Date) {
@@ -223,7 +248,7 @@ export async function budgetVsActual(userId: string, periodLabel: string, start:
         account: { userId },
         status: "confirmed",
         transferGroupId: null,
-        amount: { lt: 0 },
+        ...SPENDING_WHERE,
         occurredAt: { gte: start, lt: end },
         categoryId: { not: null },
       },
@@ -259,7 +284,7 @@ export async function budgetVsActual(userId: string, periodLabel: string, start:
   const spentByCategory = new Map<string, number>();
   for (const row of spendRows) {
     if (row.categoryId) {
-      spentByCategory.set(row.categoryId, Math.abs(Number(row._sum.amount ?? 0n)));
+      spentByCategory.set(row.categoryId, Math.max(0, -Number(row._sum.amount ?? 0n)));
     }
   }
 
