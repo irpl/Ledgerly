@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
 import {
   loanLinkConflict,
+  loanSplitError,
   nextLoanLinkedFrom,
   removeLoanPayment,
   resyncLoanCategories,
@@ -77,12 +78,70 @@ describe("loan-linked budget lines", () => {
     const tx = await spend(checking.id, category.id, -4_500_000n);
     await syncLoanPayment(tx.id);
 
-    const mirror = await prisma.transaction.findUniqueOrThrow({ where: { loanSourceId: tx.id } });
+    const mirror = await prisma.transaction.findFirstOrThrow({ where: { loanSourceId: tx.id } });
     expect(mirror.accountId).toBe(loan.id);
     expect(mirror.amount).toBe(4_500_000n);
     // Its own transfer group keeps it out of income/expense rollups.
     expect(mirror.transferGroupId).not.toBeNull();
     expect(await loanBalance(loan.id)).toBe(-95_500_000n);
+  });
+
+  it("splits payments, charging each loan a month's interest on what it still owes", async () => {
+    const { user, checking, loan, category, line } = await setup({ countPast: true });
+    await prisma.loanDetails.create({
+      data: {
+        accountId: loan.id,
+        loanKind: "auto",
+        originalPrincipal: 120_000_000n,
+        interestRate: 12,
+        termMonths: 60,
+        startDate: new Date("2025-01-01"),
+        monthlyPayment: 4_000_000n,
+      },
+    });
+    const savings = await prisma.account.create({
+      data: { userId: user.id, name: "Savings", type: "savings", currency: "JMD" },
+    });
+    await prisma.budgetLineSplit.createMany({
+      data: [
+        { budgetLineId: line.id, accountId: loan.id, amount: 4_000_000n },
+        { budgetLineId: line.id, accountId: savings.id, amount: 500_000n },
+      ],
+    });
+    // Recorded newest first; the re-sync still has to work oldest first.
+    const second = await spend(checking.id, category.id, -4_500_000n, { occurredAt: new Date("2026-10-15") });
+    const first = await spend(checking.id, category.id, -4_500_000n, { occurredAt: new Date("2026-09-15") });
+    await resyncLoanCategories(user.id, [category.id]);
+    await resyncLoanCategories(user.id, [category.id]);
+
+    const interest = await prisma.transaction.findFirstOrThrow({
+      where: { loanSourceId: first.id, amount: { lt: 0 } },
+    });
+    expect(interest.amount).toBe(-1_000_000n);
+    expect(await prisma.transaction.count({ where: { loanSourceId: second.id } })).toBe(3);
+    expect(await loanBalance(loan.id)).toBe(-93_970_000n);
+    expect(await loanBalance(savings.id)).toBe(1_000_000n);
+
+    await removeLoanPayment(second.id);
+    expect(await loanBalance(loan.id)).toBe(-97_000_000n);
+    expect(await loanBalance(savings.id)).toBe(500_000n);
+  });
+
+  it("rejects splits that miss the loan or use someone else's account", async () => {
+    const { user, checking, loan } = await setup();
+    const stranger = await createTestUser();
+    const theirs = await prisma.account.create({
+      data: { userId: stranger.id, name: "Theirs", type: "savings", currency: "JMD" },
+    });
+    const line = { loanAccountId: loan.id, fundingAccountId: checking.id };
+    expect(await loanSplitError(user.id, line, [{ accountId: loan.id, amount: 1 }])).toBeNull();
+    expect(await loanSplitError(user.id, line, [{ accountId: theirs.id, amount: 1 }])).toMatch(/include the loan/);
+    expect(
+      await loanSplitError(user.id, line, [
+        { accountId: loan.id, amount: 1 },
+        { accountId: theirs.id, amount: 1 },
+      ])
+    ).toMatch(/your own accounts/);
   });
 
   it("waits for a pending transaction to be confirmed", async () => {

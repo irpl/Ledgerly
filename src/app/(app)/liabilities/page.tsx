@@ -113,7 +113,7 @@ export default async function LiabilitiesPage() {
       <p className="text-xs text-muted max-w-2xl">
         Spent counts this calendar month: purchases for cards, payments received for
         loans. Remaining = budget − spent. Loan payments are recorded as transfers and
-        reduce the remaining principal in full.
+        reduce the remaining principal in full, unless the budget line splits them and charges interest.
       </p>
     </div>
   );

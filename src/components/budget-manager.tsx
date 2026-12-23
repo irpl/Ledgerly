@@ -39,6 +39,8 @@ type LineFormValues = {
   /** "" when the line does not pay down a loan. */
   loanAccountId: string;
   countPast: boolean;
+  /** Empty when the whole payment goes to the loan; otherwise the loan comes first. */
+  splits: { accountId: string; amountStr: string }[];
   /** "" when the line is not a bill. */
   dueDate: string;
   billMatch: string;
@@ -64,9 +66,92 @@ function lineBody(values: LineFormValues, isNew = false) {
     ...base,
     loanAccountId: values.loanAccountId || null,
     countPast: values.countPast,
+    loanSplits: values.loanAccountId
+      ? values.splits.map((s) => ({ accountId: s.accountId, amount: parseFloat(s.amountStr) }))
+      : [],
     dueDate: values.dueDate || null,
     billMatch: values.dueDate ? values.billMatch.trim() || null : null,
   };
+}
+
+function LoanSplitFields({
+  accounts,
+  splits,
+  loanAccountId,
+  onChange,
+}: {
+  accounts: AccountDTO[];
+  splits: LineFormValues["splits"];
+  loanAccountId: string;
+  onChange: (splits: LineFormValues["splits"]) => void;
+}) {
+  const update = (i: number, patch: Partial<LineFormValues["splits"][number]>) =>
+    onChange(splits.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  const add = () =>
+    onChange(
+      splits.length === 0
+        ? [{ accountId: loanAccountId, amountStr: "" }, { accountId: "", amountStr: "" }]
+        : [...splits, { accountId: "", amountStr: "" }]
+    );
+
+  return (
+    <fieldset className="md:col-span-3 space-y-2">
+      <legend className="label">Split each payment</legend>
+      <p className="text-xs text-muted">
+        {splits.length === 0
+          ? "The whole payment comes off the loan. Split it to share it between accounts and allow for interest."
+          : "Every payment adds these amounts. Loans are also charged a month’s interest at their own rate. The total can differ from the budgeted amount when someone else pays part."}
+      </p>
+      {splits.map((s, i) => (
+        <div key={i} className="flex items-center gap-2">
+          <select
+            required
+            aria-label={`Split account ${i + 1}`}
+            value={s.accountId}
+            disabled={i === 0}
+            onChange={(e) => update(i, { accountId: e.target.value })}
+            className="input flex-1"
+          >
+            <option value="" disabled>
+              Pick…
+            </option>
+            {accounts
+              .filter((a) => a.id === s.accountId || !splits.some((o) => o.accountId === a.id))
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+          </select>
+          <input
+            required
+            type="number"
+            step="0.01"
+            min="0.01"
+            inputMode="decimal"
+            aria-label={`Split amount ${i + 1}`}
+            value={s.amountStr}
+            onChange={(e) => update(i, { amountStr: e.target.value })}
+            className="input amount w-36"
+            placeholder="0.00"
+          />
+          <button
+            type="button"
+            // Without the loan there is no split left to keep.
+            onClick={() => onChange(i === 0 ? [] : splits.filter((_, j) => j !== i))}
+            className="btn-ghost p-2!"
+            aria-label={i === 0 ? "Stop splitting" : `Remove split ${i + 1}`}
+          >
+            <Trash2 size={15} aria-hidden />
+          </button>
+        </div>
+      ))}
+      <button type="button" onClick={add} className="btn-ghost">
+        <Plus size={15} aria-hidden />
+        {splits.length === 0 ? "Split payment" : "Add account"}
+      </button>
+    </fieldset>
+  );
 }
 
 function LineForm({
@@ -206,7 +291,19 @@ function LineForm({
             <label className="label">Pays down loan</label>
             <select
               value={values.loanAccountId}
-              onChange={(e) => set("loanAccountId", e.target.value)}
+              onChange={(e) => {
+                const loanAccountId = e.target.value;
+                // The loan is always the first share; drop it from the others if it was there.
+                setValues((v) => ({
+                  ...v,
+                  loanAccountId,
+                  splits: loanAccountId
+                    ? v.splits
+                        .map((s, i) => (i === 0 ? { ...s, accountId: loanAccountId } : s))
+                        .filter((s, i) => i === 0 || s.accountId !== loanAccountId)
+                    : [],
+                }));
+              }}
               className="input"
             >
               <option value="">No loan</option>
@@ -232,6 +329,14 @@ function LineForm({
                 </span>
               </span>
             </label>
+          )}
+          {values.loanAccountId && (
+            <LoanSplitFields
+              accounts={accounts.filter((a) => a.id !== values.fundingAccountId && a.currency === currency)}
+              splits={values.splits}
+              loanAccountId={values.loanAccountId}
+              onChange={(splits) => set("splits", splits)}
+            />
           )}
         </div>
       )}
@@ -415,6 +520,9 @@ function BudgetLineRow({
               fundingAccountId: line.fundingAccountId,
               loanAccountId: line.loanAccountId ?? "",
               countPast: line.loanCountsPast,
+              splits: line.loanSplits
+                .map((s) => ({ accountId: s.accountId, amountStr: String(minorToMajor(s.amount)) }))
+                .sort((a, b) => Number(b.accountId === line.loanAccountId) - Number(a.accountId === line.loanAccountId)),
               dueDate: line.dueDate ?? "",
               billMatch: line.billMatch ?? "",
               effectivePeriod: "",
@@ -478,7 +586,9 @@ function BudgetLineRow({
         {line.loanAccountName && (
           <span className="mt-1 flex items-center gap-1 text-xs text-secondary">
             <Landmark size={12} aria-hidden />
-            Pays down {line.loanAccountName}
+            {line.loanSplits.length > 0
+              ? `Split between ${line.loanSplits.map((s) => s.accountName).join(", ")}`
+              : `Pays down ${line.loanAccountName}`}
           </span>
         )}
         {line.dueDate && (
@@ -737,6 +847,7 @@ export function BudgetManager({
                 fundingAccountId: accounts[0]?.id ?? "",
                 loanAccountId: "",
                 countPast: false,
+                splits: [],
                 dueDate: "",
                 billMatch: "",
                 effectivePeriod: "",

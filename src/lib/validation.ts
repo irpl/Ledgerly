@@ -118,6 +118,11 @@ export const budgetLineInput = z.object({
   effectivePeriod: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
   loanAccountId: z.string().min(1).nullable().optional(),
   countPast: z.boolean().optional(),
+  /** How each payment is shared between accounts (major units); [] sends it all to the loan. */
+  loanSplits: z
+    .array(z.object({ accountId: z.string().min(1), amount: z.number().positive() }))
+    .max(10)
+    .optional(),
   /** First due date, "YYYY-MM-DD"; null makes it an ordinary line again. */
   dueDate: dueDateInput.nullable().optional(),
   /** Blank or null clears it. */

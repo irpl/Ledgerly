@@ -3,7 +3,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { FREQUENCIES, PAYMENT_METHODS, normalizedMonthly } from "@/lib/budget-shared";
 import { BUDGET_LINE_INCLUDE as BUDGET_INCLUDE, toBudgetLineDTO } from "@/lib/budget";
-import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
+import {
+  loanLinkConflict,
+  loanSplitsWrite,
+  nextLoanLinkedFrom,
+  resyncLoanCategories,
+} from "@/lib/loan-links";
 import { budgetVsActual } from "@/lib/analytics";
 import { isoToDateColumn } from "@/lib/bills-shared";
 import { dueDateInput } from "@/lib/validation";
@@ -42,6 +47,8 @@ function budgetLineView(line: Parameters<typeof toBudgetLineDTO>[0]) {
     loanAccount: dto.loanAccountName,
     /** Whether transactions from before the link was made count toward the loan too. */
     loanCountsPast: dto.loanCountsPast,
+    /** How each payment is shared between accounts; empty when all of it goes to the loan. Set in the app. */
+    loanSplits: dto.loanSplits.map((s) => ({ ...s, amount: minorToMajor(s.amount) })),
     /** First due date (YYYY-MM-DD) when the line is a bill; later ones follow the frequency. */
     dueDate: dto.dueDate,
     /** Text a confirmed payment's vendor or description must contain to count as paying the bill. */
@@ -256,6 +263,7 @@ export const updateBudgetLine = defineTool({
           active: args.active,
           loanAccountId: nextLoanAccountId,
           loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, args.countPastTransactions),
+          loanSplits: loanSplitsWrite(undefined, nextLoanAccountId !== existing.loanAccountId),
           ...billChanges,
         },
         include: BUDGET_INCLUDE,

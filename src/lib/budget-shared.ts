@@ -69,6 +69,8 @@ export type BudgetLineDTO = {
   loanAccountName: string | null;
   /** True when transactions from before the link was made count too. */
   loanCountsPast: boolean;
+  /** How each payment is shared between accounts (minor units). Empty = all of it goes to the loan. */
+  loanSplits: { accountId: string; accountName: string; amount: number }[];
   /** First due date ("YYYY-MM-DD"); later ones follow the frequency. null = not a bill. */
   dueDate: string | null;
   /** Text a payment's vendor or description must contain to tick the bill off. */

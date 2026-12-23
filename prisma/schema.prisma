@@ -119,6 +119,7 @@ model Account {
   budgetLines         BudgetLine[]         @relation("BudgetLineFunding")
   // Budget lines whose spending pays this loan down (see src/lib/loan-links.ts).
   loanBudgetLines     BudgetLine[]         @relation("BudgetLineLoan")
+  budgetLineSplits    BudgetLineSplit[]
   budgetLineRevisions BudgetLineRevision[] @relation("BudgetLineRevisionFunding")
   parserRules         ParserRule[]
 
@@ -242,13 +243,14 @@ model Transaction {
   transferGroupId String?
   // Set on the payment a loan-linked budget line mirrors onto its loan; points at
   // the spending transaction it came from and is deleted with it.
-  loanSourceId    String?           @unique
+  loanSourceId    String?
   loanSource      Transaction?      @relation("LoanPayment", fields: [loanSourceId], references: [id], onDelete: Cascade)
-  loanPayment     Transaction?      @relation("LoanPayment")
+  loanPayments    Transaction[]     @relation("LoanPayment")
   createdAt       DateTime          @default(now())
 
   @@index([accountId, occurredAt])
   @@index([transferGroupId])
+  @@index([loanSourceId])
   @@index([status])
 }
 
@@ -288,6 +290,8 @@ model BudgetLine {
   loanAccount       Account?        @relation("BudgetLineLoan", fields: [loanAccountId], references: [id], onDelete: SetNull)
   // Spending dated before this does not count; null counts every transaction.
   loanLinkedFrom    DateTime?
+  // When set, each payment is shared out in these amounts instead of going to the loan whole.
+  loanSplits        BudgetLineSplit[]
   // Bill reminders: the first due date (a calendar date; later ones follow
   // `frequency`) and the text a confirmed payment's vendor or description must
   // contain to count as paying it. Paid/unpaid is computed, never stored.
@@ -296,6 +300,17 @@ model BudgetLine {
   billMarks         BillMark[]
 
   @@index([userId])
+}
+
+/// The part of every payment on a loan-linked budget line that goes to one account.
+model BudgetLineSplit {
+  budgetLineId String
+  budgetLine   BudgetLine @relation(fields: [budgetLineId], references: [id], onDelete: Cascade)
+  accountId    String
+  account      Account    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  amount       BigInt
+
+  @@id([budgetLineId, accountId])
 }
 
 // A due date the user ticked off by hand ("Mark paid"), for bills paid in cash

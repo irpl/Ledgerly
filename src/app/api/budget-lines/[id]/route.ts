@@ -6,7 +6,13 @@ import { normalizedMonthly } from "@/lib/budget-shared";
 import { BUDGET_LINE_INCLUDE as INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { majorToMinor } from "@/lib/money";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
-import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
+import {
+  loanLinkConflict,
+  loanSplitError,
+  loanSplitsWrite,
+  nextLoanLinkedFrom,
+  resyncLoanCategories,
+} from "@/lib/loan-links";
 import { isoToDateColumn } from "@/lib/bills-shared";
 import { billFieldChanges } from "@/lib/bills";
 import {
@@ -49,11 +55,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     loanAccountId: nextLoanAccountId,
   });
   if (conflict) return NextResponse.json({ error: conflict }, { status: 400 });
+  const splitError = await loanSplitError(
+    userId,
+    {
+      loanAccountId: nextLoanAccountId,
+      fundingAccountId: data.fundingAccountId ?? existing.fundingAccountId,
+    },
+    data.loanSplits ?? []
+  );
+  if (splitError) return NextResponse.json({ error: splitError }, { status: 400 });
 
   if (data.effectivePeriod) {
     const periodError = await schedulePeriodError(userId, data.effectivePeriod);
     if (periodError) return NextResponse.json({ error: periodError }, { status: 400 });
-    if ([data.loanAccountId, data.countPast, data.dueDate, data.billMatch].some((v) => v !== undefined)) {
+    if ([data.loanAccountId, data.countPast, data.loanSplits, data.dueDate, data.billMatch].some((v) => v !== undefined)) {
       return NextResponse.json(
         { error: "Loan and bill settings can only be changed from now." },
         { status: 400 }
@@ -103,6 +118,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         active: data.active,
         loanAccountId: nextLoanAccountId,
         loanLinkedFrom: nextLoanLinkedFrom(existing, nextLoanAccountId, data.countPast),
+        loanSplits: loanSplitsWrite(data.loanSplits, nextLoanAccountId !== existing.loanAccountId),
         ...billChanges,
       },
       include: INCLUDE,
