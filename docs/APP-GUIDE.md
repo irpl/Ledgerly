@@ -124,7 +124,9 @@ signed `BigInt` minor units; non-money decimals use Postgres `Decimal`.
   `[accountId, occurredAt]`, `[transferGroupId]`, `[status]`.
 - **BudgetLine** — `name`, `categoryId` (`Restrict`), `amount`, `frequency`
   (BudgetFrequency), `paymentMethod` (PaymentMethod), `fundingAccountId`
-  (`Restrict`), `normalizedMonthly`, `active`.
+  (`Restrict`), `normalizedMonthly`, `active`, `loanAccountId?`, `loanSplits[]`.
+- **BudgetLineSplit** — PK `[budgetLineId, accountId]`, `amount`. One account's
+  share of every payment on a loan-linked line.
 - **BudgetPeriodActual** — `periodLabel` (`"YYYY-MM"`), `categoryId` (`Cascade`),
   `budgeted`, `spent`. `@@unique([periodLabel, categoryId])`. A persisted
   monthly snapshot written whenever budget-vs-actual is computed.
@@ -334,6 +336,12 @@ Frequency → occurrences/year (used in normalization):
 
 **Planned income (CRUD):** Label + Monthly amount. The surplus/deficit figure
 updates from the sum.
+
+**Split loan payments:** a line that pays down a loan can share each payment between
+several accounts, such as a loan and a savings account.
+Every confirmed payment adds the set amounts, whatever the payment's own size, and
+charges each loan with a rate one month's interest on what it owed before. Without a
+split, the whole payment comes off the loan and no interest is charged.
 
 **Scheduled changes:** a budget line's **Starts** field can name one of the next 12
 periods. The change is stored as a future `BudgetLineRevision`; the line itself

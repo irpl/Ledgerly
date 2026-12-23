@@ -6,7 +6,13 @@ import { normalizedMonthly } from "@/lib/budget-shared";
 import { BUDGET_LINE_INCLUDE as INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { majorToMinor } from "@/lib/money";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
-import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
+import {
+  loanLinkConflict,
+  loanSplitError,
+  loanSplitsWrite,
+  nextLoanLinkedFrom,
+  resyncLoanCategories,
+} from "@/lib/loan-links";
 import { isoToDateColumn } from "@/lib/bills-shared";
 import {
   recordBudgetLineRevision,
@@ -50,6 +56,13 @@ export async function POST(req: NextRequest) {
   const loanAccountId = data.loanAccountId ?? null;
   const conflict = await loanLinkConflict(userId, { categoryId: data.categoryId, loanAccountId });
   if (conflict) return NextResponse.json({ error: conflict }, { status: 400 });
+  const splits = data.loanSplits ?? [];
+  const splitError = await loanSplitError(
+    userId,
+    { loanAccountId, fundingAccountId: data.fundingAccountId },
+    splits
+  );
+  if (splitError) return NextResponse.json({ error: splitError }, { status: 400 });
   const amountMinor = majorToMinor(data.amount);
 
   const line = await prisma.$transaction(async (tx) => {
@@ -67,6 +80,7 @@ export async function POST(req: NextRequest) {
         active: effectivePeriod ? false : (data.active ?? true),
         loanAccountId,
         loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, data.countPast),
+        loanSplits: { create: loanSplitsWrite(splits, true)!.create },
         dueDate: data.dueDate ? isoToDateColumn(data.dueDate) : null,
         billMatch: data.billMatch ?? null,
       },

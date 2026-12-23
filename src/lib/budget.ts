@@ -7,6 +7,7 @@ export const BUDGET_LINE_INCLUDE = {
   category: true,
   fundingAccount: true,
   loanAccount: true,
+  loanSplits: { include: { account: true } },
 } as const;
 
 type BudgetLineWithRelations = Prisma.BudgetLineGetPayload<{
@@ -30,6 +31,11 @@ export function toBudgetLineDTO(line: BudgetLineWithRelations): BudgetLineDTO {
     loanAccountId: line.loanAccountId,
     loanAccountName: line.loanAccount?.name ?? null,
     loanCountsPast: line.loanAccountId !== null && line.loanLinkedFrom === null,
+    loanSplits: line.loanSplits.map((s) => ({
+      accountId: s.accountId,
+      accountName: s.account.name,
+      amount: Number(s.amount),
+    })),
     dueDate: line.dueDate ? dateColumnToISO(line.dueDate) : null,
     billMatch: line.billMatch,
   };
