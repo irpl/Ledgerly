@@ -40,6 +40,17 @@ export function normalizedMonthly(amountMinor: number, frequency: FrequencyValue
 export const PAYMENT_METHODS = ["cash", "credit"] as const;
 export type PaymentMethodValue = (typeof PAYMENT_METHODS)[number];
 
+/** A change to a budget line that starts in a coming period. */
+export type ScheduledChangeDTO = {
+  budgetLineId: string;
+  period: string; // "YYYY-MM"
+  starts: string; // "YYYY-MM-DD"
+  normalizedMonthly: number; // minor units
+  active: boolean;
+};
+
+export type PeriodOption = { value: string; label: string };
+
 export type BudgetLineDTO = {
   id: string;
   name: string;

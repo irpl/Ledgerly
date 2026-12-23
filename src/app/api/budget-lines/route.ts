@@ -8,7 +8,11 @@ import { majorToMinor } from "@/lib/money";
 import { ownsAccount, ownsCategory } from "@/lib/ownership";
 import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 import { isoToDateColumn } from "@/lib/bills-shared";
-import { recordBudgetLineRevision } from "@/lib/budget-history";
+import {
+  recordBudgetLineRevision,
+  scheduleBudgetLineChange,
+  schedulePeriodError,
+} from "@/lib/budget-history";
 
 export async function GET() {
   const userId = await getUserId();
@@ -40,6 +44,9 @@ export async function POST(req: NextRequest) {
   ) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
+  const { effectivePeriod } = data;
+  const periodError = effectivePeriod ? await schedulePeriodError(userId, effectivePeriod) : null;
+  if (periodError) return NextResponse.json({ error: periodError }, { status: 400 });
   const loanAccountId = data.loanAccountId ?? null;
   const conflict = await loanLinkConflict(userId, { categoryId: data.categoryId, loanAccountId });
   if (conflict) return NextResponse.json({ error: conflict }, { status: 400 });
@@ -56,7 +63,8 @@ export async function POST(req: NextRequest) {
         paymentMethod: data.paymentMethod,
         fundingAccountId: data.fundingAccountId,
         normalizedMonthly: BigInt(normalizedMonthly(amountMinor, data.frequency)),
-        active: data.active ?? true,
+        // A line that starts later is paused until its period begins.
+        active: effectivePeriod ? false : (data.active ?? true),
         loanAccountId,
         loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, data.countPast),
         dueDate: data.dueDate ? isoToDateColumn(data.dueDate) : null,
@@ -65,6 +73,9 @@ export async function POST(req: NextRequest) {
       include: INCLUDE,
     });
     await recordBudgetLineRevision(tx, created);
+    if (effectivePeriod) {
+      await scheduleBudgetLineChange(tx, created, { active: true }, effectivePeriod);
+    }
     return created;
   });
   if (loanAccountId) await resyncLoanCategories(userId, [line.categoryId]);

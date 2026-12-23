@@ -258,9 +258,9 @@ Source and destination must differ.
 - Creates two transactions sharing a `transferGroupId` (source negative, dest
   positive), both `confirmed`, both tagged the seeded **Transfer** category if it
   exists; both balances recompute.
-- **Legs are immutable:** opening a transfer's edit URL shows a read-only view —
-  "delete the transfer and recreate it to change anything." The API refuses PATCH
-  on a leg (`409`).
+- **Edit:** opening a transfer shows both sides in one form; saving
+  (`PATCH /api/transfers/{groupId}`) updates both legs and every affected balance.
+  A single leg still can't be edited alone (`PATCH /api/transactions/{id}` → `409`).
 - **Delete** removes **both** legs and recomputes every affected account.
 - The **Pay / Record payment** buttons on account-detail and liabilities pages
   deep-link here with `?to={liabilityId}`.
@@ -335,6 +335,12 @@ Frequency → occurrences/year (used in normalization):
 **Planned income (CRUD):** Label + Monthly amount. The surplus/deficit figure
 updates from the sum.
 
+**Scheduled changes:** a budget line's **Starts** field can name one of the next 12
+periods. The change is stored as a future `BudgetLineRevision`; the line itself
+updates when that period begins (`applyScheduledBudgetChanges`, run on each
+signed-in request). Loan and due-date settings can't be scheduled, and the income
+plan has no future periods.
+
 ### 5.11 Review & email ingestion (`/review`)
 Three sections:
 
@@ -352,6 +358,13 @@ Three sections:
 shows "Pattern matches ✓" with the extracted **amount / date / merchant /
 direction** named-group values, or an "Invalid regex" / "does not match"
 message — all client-side, before you save.
+
+- **Other currencies:** an alert whose amount carries another currency code is
+  estimated with the latest `FxRate`, with a note to replace it with the final amount.
+- **Alerts without an amount:** **Add the amount** opens a new transaction filled in
+  from the email. The Review nav item shows how many items are waiting.
+- **Possible duplicates:** the same account and amount within 3 days is flagged in
+  Review, and adding one by hand asks first.
 
 ### 5.12 Settings (`/settings`)
 One section: **Export data (CSV backup)**. Each entity has a **CSV** download

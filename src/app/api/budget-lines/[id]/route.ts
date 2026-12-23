@@ -9,7 +9,12 @@ import { ownsAccount, ownsCategory } from "@/lib/ownership";
 import { loanLinkConflict, nextLoanLinkedFrom, resyncLoanCategories } from "@/lib/loan-links";
 import { isoToDateColumn } from "@/lib/bills-shared";
 import { billFieldChanges } from "@/lib/bills";
-import { recordBudgetLineDeletion, recordBudgetLineRevision } from "@/lib/budget-history";
+import {
+  recordBudgetLineDeletion,
+  recordBudgetLineRevision,
+  scheduleBudgetLineChange,
+  schedulePeriodError,
+} from "@/lib/budget-history";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -44,6 +49,32 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     loanAccountId: nextLoanAccountId,
   });
   if (conflict) return NextResponse.json({ error: conflict }, { status: 400 });
+
+  if (data.effectivePeriod) {
+    const periodError = await schedulePeriodError(userId, data.effectivePeriod);
+    if (periodError) return NextResponse.json({ error: periodError }, { status: 400 });
+    if ([data.loanAccountId, data.countPast, data.dueDate, data.billMatch].some((v) => v !== undefined)) {
+      return NextResponse.json(
+        { error: "Loan and bill settings can only be changed from now." },
+        { status: 400 }
+      );
+    }
+    await scheduleBudgetLineChange(
+      prisma,
+      existing,
+      {
+        name: data.name,
+        categoryId: data.categoryId,
+        amount: data.amount !== undefined ? BigInt(majorToMinor(data.amount)) : undefined,
+        frequency: data.frequency,
+        paymentMethod: data.paymentMethod,
+        fundingAccountId: data.fundingAccountId,
+        active: data.active,
+      },
+      data.effectivePeriod
+    );
+    return NextResponse.json({ scheduled: data.effectivePeriod });
+  }
 
   // Editing amount or frequency recomputes the derived monthly figure.
   const nextAmount =

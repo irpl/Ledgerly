@@ -14,10 +14,19 @@ export function TransferForm({
   accounts,
   initialFromId,
   initialToId,
+  transfer,
 }: {
   accounts: AccountDTO[];
   initialFromId?: string;
   initialToId?: string;
+  /** Set when editing an existing transfer. Amounts are positive major units. */
+  transfer?: {
+    groupId: string;
+    amount: number;
+    toAmount: number;
+    occurredAt: string;
+    description: string;
+  };
 }) {
   const router = useRouter();
   const initial = nowLocal();
@@ -28,11 +37,11 @@ export function TransferForm({
   const [toAccountId, setToAccountId] = useState(
     initialToId ?? accounts.find((a) => a.id !== (initialFromId ?? accounts[0]?.id))?.id ?? ""
   );
-  const [amountStr, setAmountStr] = useState("");
-  const [toAmountStr, setToAmountStr] = useState("");
-  const [date, setDate] = useState(initial.date);
-  const [time, setTime] = useState(initial.time);
-  const [description, setDescription] = useState("");
+  const [amountStr, setAmountStr] = useState(transfer ? String(transfer.amount) : "");
+  const [toAmountStr, setToAmountStr] = useState(transfer ? String(transfer.toAmount) : "");
+  const [date, setDate] = useState(transfer ? localDate(transfer.occurredAt) : initial.date);
+  const [time, setTime] = useState(transfer ? localTime(transfer.occurredAt) : initial.time);
+  const [description, setDescription] = useState(transfer?.description ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -61,8 +70,8 @@ export function TransferForm({
       }
     }
     setSaving(true);
-    const res = await fetch("/api/transfers", {
-      method: "POST",
+    const res = await fetch(transfer ? `/api/transfers/${transfer.groupId}` : "/api/transfers", {
+      method: transfer ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         fromAccountId,
@@ -215,7 +224,7 @@ export function TransferForm({
 
       <div className="flex gap-3">
         <button type="submit" disabled={saving} className="btn-primary px-5">
-          {saving ? "Saving…" : "Transfer"}
+          {saving ? "Saving…" : transfer ? "Save changes" : "Transfer"}
         </button>
         <button type="button" onClick={() => router.back()} className="btn-ghost px-5">
           Cancel

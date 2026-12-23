@@ -118,8 +118,25 @@ export const PARSER_RULE_ORDER = [
   { id: "asc" },
 ] satisfies Prisma.ParserRuleOrderByWithRelationInput[];
 
+// Three-letter English words that are also currency codes would misfire in all-caps alerts.
+const CURRENCY_CODES = new Set(
+  Intl.supportedValuesOf("currency").filter((c) => !["ALL", "TOP", "TRY", "CUP"].includes(c))
+);
+
+/** Currency code written right next to an amount ("240.00 USD", "US$240.00"), or null. */
+export function currencyAt(body: string, start: number, end: number): string | null {
+  const before = body.slice(Math.max(0, start - 8), start);
+  if (/\bUS\s*\$\s*$/i.test(before)) return "USD";
+  const codes = [
+    /^\s*([A-Za-z]{3})\b/.exec(body.slice(end, end + 8))?.[1],
+    /\b([A-Za-z]{3})\s*\$?\s*$/.exec(before)?.[1],
+  ];
+  return codes.map((c) => c?.toUpperCase()).find((c) => c && CURRENCY_CODES.has(c)) ?? null;
+}
+
 type Extracted = {
   amountMinor: number;
+  currency: string | null;
   direction: "outflow" | "inflow";
   occurredAt: Date;
   merchant: string | null;
@@ -132,7 +149,7 @@ function extract(
 ): Extracted | string {
   let bodyRe: RegExp;
   try {
-    bodyRe = new RegExp(rule.bodyPattern, "i");
+    bodyRe = new RegExp(rule.bodyPattern, "id");
   } catch {
     return "body pattern is not a valid regex";
   }
@@ -140,12 +157,41 @@ function extract(
   if (!match?.groups?.amount) return "body pattern did not match or has no `amount` group";
   const amountMinor = parseAmount(match.groups.amount);
   if (amountMinor === null) return `could not parse amount "${match.groups.amount}"`;
+  const [start, end] = match.indices!.groups!.amount;
   return {
     amountMinor,
+    currency: currencyAt(email.body, start, end),
     direction:
       parseDirection(match.groups.direction) ?? (rule.defaultDirection as "outflow" | "inflow"),
     occurredAt: (match.groups.date ? parseEmailDate(match.groups.date) : null) ?? email.receivedAt,
     merchant: match.groups.merchant?.trim() || null,
+  };
+}
+
+/**
+ * An alert in another currency is estimated at the latest stored rate, with a
+ * note saying so; the bank's final amount replaces it in Review.
+ */
+async function inAccountCurrency(
+  { amountMinor, currency }: Extracted,
+  accountCurrency: string
+): Promise<{ amountMinor: number; notes: string | null }> {
+  if (!currency || currency === accountCurrency) return { amountMinor, notes: null };
+  const original = `${(amountMinor / 100).toFixed(2)} ${currency}`;
+  const fx = await prisma.fxRate.findFirst({
+    where: { fromCurrency: currency, toCurrency: accountCurrency },
+    orderBy: { asOf: "desc" },
+  });
+  if (!fx) {
+    return {
+      amountMinor,
+      notes: `Charged ${original}, not converted. Change the amount to ${accountCurrency} before confirming.`,
+    };
+  }
+  const rate = Number(fx.rate);
+  return {
+    amountMinor: Math.round(amountMinor * rate),
+    notes: `Charged ${original}. Amount is an estimate at ${rate}; change it to the final ${accountCurrency} amount.`,
   };
 }
 
@@ -162,6 +208,7 @@ export async function applyParserRules(email: RawEmail): Promise<ParseOutcome> {
   if (!email.userId) return { status: "unparsed" };
   const rules = await prisma.parserRule.findMany({
     where: { userId: email.userId },
+    include: { account: { select: { currency: true } } },
     orderBy: PARSER_RULE_ORDER,
   });
   const from = email.fromAddress.toLowerCase();
@@ -187,7 +234,8 @@ export async function applyParserRules(email: RawEmail): Promise<ParseOutcome> {
       continue;
     }
 
-    const { amountMinor, direction, occurredAt, merchant } = result;
+    const { direction, occurredAt, merchant } = result;
+    const { amountMinor, notes } = await inAccountCurrency(result, rule.account.currency);
     const signed = direction === "outflow" ? -BigInt(amountMinor) : BigInt(amountMinor);
     const transaction = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const vendorId = await upsertVendor(tx, email.userId!, merchant, null);
@@ -198,6 +246,7 @@ export async function applyParserRules(email: RawEmail): Promise<ParseOutcome> {
           occurredAt,
           vendorId,
           description: merchant ?? email.subject,
+          notes,
           source: "email",
           status: "pending_review",
           rawEmailId: email.id,

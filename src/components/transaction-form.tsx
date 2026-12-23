@@ -15,10 +15,19 @@ export function TransactionForm({
   accounts,
   categories,
   transaction,
+  fromEmail,
 }: {
   accounts: AccountDTO[];
   categories: CategoryDTO[];
   transaction?: TransactionDTO;
+  /** A bank alert from Review that this new transaction records. */
+  fromEmail?: {
+    id: string;
+    subject: string;
+    receivedAt: string;
+    accountId?: string;
+    direction: Direction;
+  };
 }) {
   const router = useRouter();
   const isEdit = !!transaction;
@@ -26,17 +35,21 @@ export function TransactionForm({
   const isPending = transaction?.status === "pending_review";
 
   const [direction, setDirection] = useState<Direction>(
-    transaction ? (transaction.amount < 0 ? "out" : "in") : "out"
+    transaction ? (transaction.amount < 0 ? "out" : "in") : (fromEmail?.direction ?? "out")
   );
-  const [accountId, setAccountId] = useState(transaction?.accountId ?? accounts[0]?.id ?? "");
+  const [accountId, setAccountId] = useState(
+    transaction?.accountId ?? fromEmail?.accountId ?? accounts[0]?.id ?? ""
+  );
   const [amountStr, setAmountStr] = useState(
     transaction ? String(Math.abs(minorToMajor(transaction.amount))) : ""
   );
-  const [date, setDate] = useState(localDate(transaction?.occurredAt));
-  const [time, setTime] = useState(localTime(transaction?.occurredAt));
+  const [date, setDate] = useState(localDate(transaction?.occurredAt ?? fromEmail?.receivedAt));
+  const [time, setTime] = useState(localTime(transaction?.occurredAt ?? fromEmail?.receivedAt));
   const [categoryId, setCategoryId] = useState(transaction?.categoryId ?? "");
   const [vendorName, setVendorName] = useState(transaction?.vendorName ?? "");
-  const [description, setDescription] = useState(transaction?.description ?? "");
+  const [description, setDescription] = useState(
+    transaction?.description ?? fromEmail?.subject ?? ""
+  );
   const [notes, setNotes] = useState(transaction?.notes ?? "");
 
   const [suggestions, setSuggestions] = useState<VendorSuggestion[]>([]);
@@ -46,6 +59,7 @@ export function TransactionForm({
 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [isDuplicate, setIsDuplicate] = useState(false);
 
   const visibleCategories = categories.filter((c) =>
     direction === "out" ? c.kind !== "income" : c.kind !== "expense"
@@ -104,9 +118,11 @@ export function TransactionForm({
       setError("Pick an account.");
       return;
     }
-    const confirmAfterSave =
-      isPending &&
-      ((e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "confirm";
+    const submitValue = (
+      (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null
+    )?.value;
+    const confirmAfterSave = isPending && submitValue === "confirm";
+    setIsDuplicate(false);
     setSaving(true);
     const res = await fetch(isEdit ? `/api/transactions/${transaction.id}` : "/api/transactions", {
       method: isEdit ? "PATCH" : "POST",
@@ -120,11 +136,15 @@ export function TransactionForm({
         vendorName: vendorName || null,
         description: description || null,
         notes: notes || null,
+        ...(isEdit
+          ? {}
+          : { rawEmailId: fromEmail?.id, allowDuplicate: submitValue === "duplicate" }),
       }),
     });
     if (!res.ok) {
       setSaving(false);
       const data = await res.json().catch(() => null);
+      setIsDuplicate(data?.duplicate === true);
       setError(data?.error ?? "Something went wrong.");
       return;
     }
@@ -140,7 +160,7 @@ export function TransactionForm({
       }
     }
     setSaving(false);
-    router.push(isPending ? "/review" : "/transactions");
+    router.push(isPending || fromEmail ? "/review" : "/transactions");
     router.refresh();
   }
 
@@ -358,6 +378,11 @@ export function TransactionForm({
         ) : (
           <button type="submit" disabled={saving} className="btn-primary px-5">
             {saving ? "Saving…" : isEdit ? "Save changes" : "Add transaction"}
+          </button>
+        )}
+        {isDuplicate && (
+          <button type="submit" value="duplicate" disabled={saving} className="btn-ghost px-5">
+            Add it anyway
           </button>
         )}
         <button type="button" onClick={() => router.back()} className="btn-ghost px-5">

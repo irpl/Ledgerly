@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserId } from "@/lib/current-user";
 import { prisma } from "@/lib/prisma";
-import { transactionInput } from "@/lib/validation";
+import { newTransactionInput } from "@/lib/validation";
 import { toTransactionDTO, upsertVendor, signedMinorAmount } from "@/lib/transactions";
 import { recomputeBalance } from "@/lib/accounts";
 import { ownsCategory } from "@/lib/ownership";
 import { syncLoanPayment } from "@/lib/loan-links";
+import { findPossibleDuplicate } from "@/lib/duplicates";
+import { lostParseRace } from "@/lib/email-parser";
 
+const ALREADY_RECORDED = "That email already created a transaction.";
 const INCLUDE = { account: true, category: true, vendor: true } as const;
 
 export async function GET(req: NextRequest) {
@@ -43,7 +46,7 @@ export async function POST(req: NextRequest) {
   const userId = await getUserId();
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const parsed = transactionInput.safeParse(await req.json());
+  const parsed = newTransactionInput.safeParse(await req.json());
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Invalid input", issues: parsed.error.issues },
@@ -66,23 +69,62 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid date" }, { status: 400 });
   }
 
-  const created = await prisma.$transaction(async (tx) => {
+  const amount = signedMinorAmount(data);
+
+  if (data.rawEmailId) {
+    const email = await prisma.rawEmail.findFirst({
+      where: { id: data.rawEmailId, userId },
+      include: { transaction: true },
+    });
+    if (!email) return NextResponse.json({ error: "Email not found" }, { status: 400 });
+    if (email.transaction) {
+      return NextResponse.json({ error: ALREADY_RECORDED }, { status: 409 });
+    }
+  }
+  if (!data.allowDuplicate) {
+    const duplicateOf = await findPossibleDuplicate({ accountId: account.id, amount, occurredAt });
+    if (duplicateOf) {
+      return NextResponse.json(
+        { error: `This may already be recorded: ${duplicateOf}.`, duplicate: true },
+        { status: 409 }
+      );
+    }
+  }
+
+  const create = () => prisma.$transaction(async (tx) => {
     const vendorId = await upsertVendor(tx, userId, data.vendorName, data.categoryId ?? null);
-    return tx.transaction.create({
+    const transaction = await tx.transaction.create({
       data: {
         accountId: data.accountId,
-        amount: signedMinorAmount(data),
+        amount,
         occurredAt,
         categoryId: data.categoryId ?? null,
         vendorId,
         description: data.description ?? null,
         notes: data.notes ?? null,
-        source: "manual",
+        source: data.rawEmailId ? "email" : "manual",
         status: "confirmed",
+        rawEmailId: data.rawEmailId ?? null,
       },
       include: INCLUDE,
     });
+    if (data.rawEmailId) {
+      await tx.rawEmail.update({
+        where: { id: data.rawEmailId },
+        data: { parseStatus: "parsed", parseError: null, createdTransactionId: transaction.id },
+      });
+    }
+    return transaction;
   });
+  let created: Awaited<ReturnType<typeof create>>;
+  try {
+    created = await create();
+  } catch (e) {
+    if (data.rawEmailId && (await lostParseRace(e, data.rawEmailId))) {
+      return NextResponse.json({ error: ALREADY_RECORDED }, { status: 409 });
+    }
+    throw e;
+  }
   await recomputeBalance(data.accountId);
   await syncLoanPayment(created.id);
 

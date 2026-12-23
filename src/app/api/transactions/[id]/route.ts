@@ -41,7 +41,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
   if (existing.transferGroupId) {
     return NextResponse.json(
-      { error: "Transfer legs cannot be edited. Delete the transfer and recreate it." },
+      { error: "This is one side of a transfer. Edit the transfer instead." },
       { status: 409 }
     );
   }

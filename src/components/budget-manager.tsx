@@ -10,6 +10,8 @@ import type {
   IncomePlanDTO,
   FrequencyValue,
   PaymentMethodValue,
+  PeriodOption,
+  ScheduledChangeDTO,
 } from "@/lib/budget-shared";
 import {
   FREQUENCIES,
@@ -40,16 +42,26 @@ type LineFormValues = {
   /** "" when the line is not a bill. */
   dueDate: string;
   billMatch: string;
+  /** "" applies now; otherwise the coming period it starts in. */
+  effectivePeriod: string;
+  /** Only used with a coming period: false pauses the line from then. */
+  active: boolean;
 };
 
-function lineBody(values: LineFormValues) {
-  return {
+function lineBody(values: LineFormValues, isNew = false) {
+  const base = {
     name: values.name,
     categoryId: values.categoryId,
     amount: parseFloat(values.amountStr),
     frequency: values.frequency,
     paymentMethod: values.paymentMethod,
     fundingAccountId: values.fundingAccountId,
+    effectivePeriod: values.effectivePeriod || undefined,
+  };
+  // A scheduled edit carries only what can change later: not loan or bill settings.
+  if (values.effectivePeriod && !isNew) return { ...base, active: values.active };
+  return {
+    ...base,
     loanAccountId: values.loanAccountId || null,
     countPast: values.countPast,
     dueDate: values.dueDate || null,
@@ -61,6 +73,8 @@ function LineForm({
   categories,
   accounts,
   initial,
+  comingPeriods,
+  isNew = false,
   submitLabel,
   busy,
   onSubmit,
@@ -69,6 +83,8 @@ function LineForm({
   categories: CategoryDTO[];
   accounts: AccountDTO[];
   initial: LineFormValues;
+  comingPeriods: PeriodOption[];
+  isNew?: boolean;
   submitLabel: string;
   busy: boolean;
   onSubmit: (values: LineFormValues) => void;
@@ -255,6 +271,41 @@ function LineForm({
             : "Optional. Add a due date to get reminded on the dashboard when this bill is due and not yet paid."}
         </p>
       </div>
+      <div className="col-span-2 md:col-span-3 grid gap-3 md:grid-cols-3 items-end">
+        <div>
+          <label className="label" htmlFor={`${formId}-from`}>
+            Starts
+          </label>
+          <select
+            id={`${formId}-from`}
+            value={values.effectivePeriod}
+            onChange={(e) => set("effectivePeriod", e.target.value)}
+            className="input"
+          >
+            <option value="">Now (this period)</option>
+            {comingPeriods.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        {values.effectivePeriod && !isNew && (
+          <>
+            <label className="flex items-center gap-2 text-sm md:pb-2.5">
+              <input
+                type="checkbox"
+                checked={!values.active}
+                onChange={(e) => set("active", !e.target.checked)}
+              />
+              Pause from then
+            </label>
+            <p className="md:col-span-3 text-xs text-muted -mt-1">
+              Loan and due-date settings aren&apos;t part of a scheduled change.
+            </p>
+          </>
+        )}
+      </div>
       <div className="col-span-2 md:col-span-3 flex items-center gap-3">
         <button type="submit" disabled={busy} className="btn-primary">
           {submitLabel}
@@ -284,7 +335,11 @@ function BudgetLineRow({
   showCurrency,
   onChanged,
   today,
+  scheduled,
+  comingPeriods,
 }: {
+  scheduled: ScheduledChangeDTO[];
+  comingPeriods: PeriodOption[];
   /** Server's local date, so server and browser render the same text. */
   today: string;
   line: BudgetLineDTO;
@@ -327,6 +382,15 @@ function BudgetLineRow({
     onChanged();
   }
 
+  async function cancelScheduled(period: string) {
+    setBusy(true);
+    const res = await fetch(`/api/budget-lines/${line.id}/scheduled/${period}`, {
+      method: "DELETE",
+    });
+    setBusy(false);
+    if (res.ok) onChanged();
+  }
+
   async function remove() {
     if (!window.confirm(`Delete budget line "${line.name}"?`)) return;
     setBusy(true);
@@ -353,7 +417,10 @@ function BudgetLineRow({
               countPast: line.loanCountsPast,
               dueDate: line.dueDate ?? "",
               billMatch: line.billMatch ?? "",
+              effectivePeriod: "",
+              active: true,
             }}
+            comingPeriods={comingPeriods}
             submitLabel="Save"
             busy={busy}
             onSubmit={save}
@@ -425,6 +492,24 @@ function BudgetLineRow({
             {line.billMatch ? ` · paid to “${line.billMatch}”` : " · ticked off by hand"}
           </span>
         )}
+        {scheduled.map((s) => (
+          <span key={s.period} className="mt-1 flex items-center gap-1 text-xs text-secondary">
+            <CalendarClock size={12} aria-hidden />
+            From {formatDueDate(s.starts, today)}:{" "}
+            {s.active
+              ? `${formatMoney(s.normalizedMonthly, line.fundingAccountCurrency, { code: showCurrency })}/mo`
+              : "paused"}
+            <button
+              type="button"
+              onClick={() => cancelScheduled(s.period)}
+              disabled={busy}
+              className="ml-1 underline cursor-pointer hover:text-foreground"
+              aria-label={`Cancel the change to ${line.name} from ${s.starts}`}
+            >
+              Cancel
+            </button>
+          </span>
+        ))}
         <div className="lg:hidden mt-1 text-xs text-muted">
           {line.categoryName} · {paidBy} · {line.fundingAccountName}
           <br />
@@ -550,7 +635,11 @@ export function BudgetManager({
   categories,
   accounts,
   today,
+  scheduled,
+  comingPeriods,
 }: {
+  scheduled: ScheduledChangeDTO[];
+  comingPeriods: PeriodOption[];
   budgetLines: BudgetLineDTO[];
   incomePlan: IncomePlanDTO[];
   categories: CategoryDTO[];
@@ -588,7 +677,7 @@ export function BudgetManager({
     const res = await fetch("/api/budget-lines", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(lineBody(values)),
+      body: JSON.stringify(lineBody(values, true)),
     });
     setBusy(false);
     if (!res.ok) {
@@ -650,7 +739,11 @@ export function BudgetManager({
                 countPast: false,
                 dueDate: "",
                 billMatch: "",
+                effectivePeriod: "",
+                active: true,
               }}
+              comingPeriods={comingPeriods}
+              isNew
               submitLabel="Add line"
               busy={busy}
               onSubmit={createLine}
@@ -695,6 +788,8 @@ export function BudgetManager({
                     showCurrency={tableCurrency === null}
                     onChanged={refresh}
                     today={today}
+                    scheduled={scheduled.filter((s) => s.budgetLineId === line.id)}
+                    comingPeriods={comingPeriods}
                   />
                 ))}
               </tbody>

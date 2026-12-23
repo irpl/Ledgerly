@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { getAdminUser, requireUserId } from "@/lib/current-user";
 import { toAccountDTO } from "@/lib/accounts";
 import { toTransactionDTO } from "@/lib/transactions";
+import { findPossibleDuplicate } from "@/lib/duplicates";
 import {
   ReviewQueue,
   type PendingItem,
@@ -57,8 +58,10 @@ export default async function ReviewPage() {
       ])
     : [[], []];
 
-  const pending: PendingItem[] = pendingRows.map((t) => ({
+  const duplicates = await Promise.all(pendingRows.map(findPossibleDuplicate));
+  const pending: PendingItem[] = pendingRows.map((t, i) => ({
     ...toTransactionDTO(t),
+    duplicateOf: duplicates[i],
     email: t.rawEmail ? { from: t.rawEmail.fromAddress, subject: t.rawEmail.subject } : null,
   }));
   const unmatchedEmails: UnmatchedEmail[] = emailRows.map((e) => ({
@@ -66,6 +69,7 @@ export default async function ReviewPage() {
     fromAddress: e.fromAddress,
     subject: e.subject,
     body: e.body.length > 4000 ? `${e.body.slice(0, 4000)}…` : e.body,
+    missingAmount: !/\d\.\d{2}\b/.test(e.body),
     receivedAt: e.receivedAt.toISOString(),
     parseStatus: e.parseStatus,
     parseError: e.parseError,
