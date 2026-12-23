@@ -190,7 +190,8 @@ export const createTransaction = defineTool({
   title: "Record a transaction",
   description:
     "Record one transaction and update the account balance. `amount` is always positive — `direction` carries " +
-    'the sign ("out" for spending, "in" for income). To move money between the user\'s own accounts use ' +
+    'the sign ("out" for spending, "in" for income). "in" under an expense category is a refund or payback: it lowers that ' +
+    "category's spending instead of counting as income. To move money between the user's own accounts use " +
     "create_transfer instead, so both sides stay linked. `vendorName` feeds the vendor memory used for " +
     "autocomplete and default categories.",
   readOnly: false,

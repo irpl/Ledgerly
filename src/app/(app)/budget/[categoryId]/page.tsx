@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, Lock } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { SPENDING_WHERE } from "@/lib/analytics";
 import { requireUserId } from "@/lib/current-user";
 import { toTransactionDTO } from "@/lib/transactions";
 import { getCategoryBudgetForPeriod } from "@/lib/budget-history";
@@ -21,7 +22,7 @@ const REPORTING_CURRENCY = process.env.REPORTING_CURRENCY ?? "JMD";
 
 /**
  * The transactions behind one row of Budget vs actual. The filter mirrors
- * budgetVsActual (confirmed, not a transfer, money out, inside the period) so
+ * budgetVsActual (confirmed, not a transfer, spending or money back, inside the period) so
  * the list adds up to the "spent" figure on /budget.
  */
 export default async function BudgetCategoryPage(props: {
@@ -50,7 +51,7 @@ export default async function BudgetCategoryPage(props: {
         categoryId,
         status: "confirmed",
         transferGroupId: null,
-        amount: { lt: 0 },
+        ...SPENDING_WHERE,
         occurredAt: { gte: period.start, lt: period.end },
       },
       include: { account: true, category: true, vendor: true },
@@ -61,7 +62,7 @@ export default async function BudgetCategoryPage(props: {
   const transactions = rows.map(toTransactionDTO);
   const budgeted = categoryBudget.budgeted;
   const isPast = period.label < currentPeriod.label;
-  const spent = transactions.reduce((sum, t) => sum - t.amount, 0);
+  const spent = Math.max(0, transactions.reduce((sum, t) => sum - t.amount, 0));
   const remaining = budgeted - spent;
   const money = (minor: number) => formatMoney(minor, REPORTING_CURRENCY, { code: false });
   const here = `/budget/${category.id}`;

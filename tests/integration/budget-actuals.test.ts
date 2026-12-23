@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
-import { budgetVsActual, monthlyIncomeExpense } from "@/lib/analytics";
+import { budgetVsActual, categorySpend, monthlyIncomeExpense, periodTotals } from "@/lib/analytics";
 import {
   getCategoryBudgetForPeriod,
   plannedExpensesForPeriods,
@@ -259,6 +259,53 @@ describe("budgetVsActual (spec Table 3-1)", () => {
     await setPeriodBudgetOverride(user.id, "2026-10", utilities.id, null, new Date(2026, 10, 28));
     const octReset = await budgetVsActual(user.id, "2026-10", new Date(2026, 9, 1), new Date(2026, 10, 1));
     expect(octReset[0]).toMatchObject({ budgeted: 1_000_000, overridden: false });
+  });
+});
+
+describe("money back in a spending category", () => {
+  beforeEach(resetDb);
+  afterAll(() => prisma.$disconnect());
+
+  it("lowers spending instead of counting as income, everywhere", async () => {
+    const user = await createTestUser();
+    const account = await prisma.account.create({
+      data: { userId: user.id, name: "Cash", type: "cash", currency: "JMD", openingBalance: 0n, currentBalance: 0n },
+    });
+    const category = (name: string, kind: "expense" | "income" | "both") =>
+      prisma.category.create({ data: { userId: user.id, name, kind } });
+    const food = await category("Food", "expense");
+    const travel = await category("Travel", "expense");
+    const income = await category("Other Income", "income");
+    const either = await category("Either", "both");
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const row = (categoryId: string | null, amount: bigint, extra = {}) => ({
+      accountId: account.id, categoryId, amount, occurredAt: start, status: "confirmed" as const, ...extra,
+    });
+    await prisma.transaction.createMany({
+      data: [
+        row(food.id, -1_000_000n),
+        row(food.id, 400_000n),
+        row(food.id, 50_000n, { status: "pending_review" }),
+        row(food.id, 70_000n, { transferGroupId: "tg" }),
+        row(travel.id, -10_000n),
+        row(travel.id, 30_000n), // more back than spent
+        row(income.id, 200_000n),
+        row(either.id, 5_000n),
+        row(null, 1_000n),
+      ],
+    });
+
+    const rows = await budgetVsActual(user.id, "2026-07", start, end);
+    expect(Object.fromEntries(rows.map((r) => [r.name, r.spent]))).toEqual({ Food: 600_000, Travel: 0 });
+
+    const spend = (await categorySpend(user.id, start, end)).get("JMD")!;
+    expect(spend.map((c) => [c.name, c.spent])).toEqual([["Food", 600_000]]);
+
+    const expected = { income: 206_000, expense: 580_000 };
+    expect((await periodTotals(user.id, start, end)).get("JMD")).toEqual(expected);
+    expect((await monthlyIncomeExpense(user.id, 1)).get("JMD")![0]).toMatchObject(expected);
   });
 });
 
