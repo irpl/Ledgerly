@@ -12,6 +12,8 @@ import { ParserRuleForm } from "@/components/parser-rule-form";
 
 export type PendingItem = TransactionDTO & {
   email: { from: string; subject: string } | null;
+  /** Describes an existing entry this looks like, if any. */
+  duplicateOf: string | null;
 };
 
 export type UnmatchedEmail = {
@@ -19,6 +21,7 @@ export type UnmatchedEmail = {
   fromAddress: string;
   subject: string;
   body: string;
+  missingAmount: boolean;
   receivedAt: string;
   parseStatus: string;
   parseError: string | null;
@@ -69,6 +72,12 @@ function PendingRow({ item, onChanged }: { item: PendingItem; onChanged: () => v
           {item.email && (
             <div className="text-xs text-muted truncate mt-0.5">
               ✉ {item.email.from} — {item.email.subject}
+            </div>
+          )}
+          {item.notes && <div className="text-xs mt-0.5 break-words">{item.notes}</div>}
+          {item.duplicateOf && (
+            <div className="text-xs text-negative mt-0.5 break-words">
+              Possible duplicate of {item.duplicateOf}. Discard it if it&apos;s the same one.
             </div>
           )}
         </div>
@@ -149,6 +158,11 @@ function EmailRow({
               {email.parseStatus}
             </span>
           </div>
+          {email.missingAmount && (
+            <div className="text-xs mt-0.5">
+              The bank left the amount out. Add it, or ignore this if it&apos;s already recorded.
+            </div>
+          )}
           {email.parseError && (
             <div className="text-xs text-negative mt-0.5 break-words">{email.parseError}</div>
           )}
@@ -163,6 +177,13 @@ function EmailRow({
         </pre>
       </details>
       <div className="flex flex-wrap gap-2">
+        <Link
+          href={`/transactions/new?email=${email.id}`}
+          className="btn-primary px-3! py-1.5! text-xs"
+        >
+          <Plus size={14} aria-hidden />
+          {email.missingAmount ? "Add the amount" : "Record it"}
+        </Link>
         <button
           onClick={() => setShowRuleForm((s) => !s)}
           className="btn-secondary px-3! py-1.5! text-xs"

@@ -4,9 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/current-user";
 import { toAccountDTO } from "@/lib/accounts";
 import { toTransactionDTO } from "@/lib/transactions";
-import { formatMoney, amountClass } from "@/lib/money";
+import { formatMoney, amountClass, minorToMajor } from "@/lib/money";
 import { localDate } from "@/lib/dates";
 import type { CategoryDTO, CategoryKindValue } from "@/lib/category-shared";
+import { TransferForm } from "@/components/transfer-form";
 import { TransactionForm } from "@/components/transaction-form";
 import { DeleteTransactionButton } from "@/components/delete-transaction-button";
 
@@ -89,32 +90,37 @@ export default async function EditTransactionPage(props: {
       include: { account: true },
       orderBy: { amount: "asc" },
     });
+    const [outLeg, inLeg] = legs;
+    // An archived account still has to be selectable, or saving would move the money.
+    const transferAccounts = await prisma.account.findMany({
+      where: { userId, OR: [{ archived: false }, { id: { in: legs.map((l) => l.accountId) } }] },
+      include: { loanDetails: true },
+      orderBy: { createdAt: "asc" },
+    });
     return (
       <div className="space-y-6">
         <header className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold">Transfer</h1>
+          <h1 className="text-2xl font-bold">Edit transfer</h1>
           <DeleteTransactionButton transactionId={transaction.id} isTransfer />
         </header>
-        <div className="card max-w-lg space-y-3">
-          {legs.map((leg) => (
-            <div key={leg.id} className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-medium">{leg.account.name}</div>
-                <div className="text-xs text-muted">
-                  {localDate(leg.occurredAt)}
-                  {leg.description ? ` · ${leg.description}` : ""}
-                </div>
-              </div>
-              <div className={`text-sm font-semibold ${amountClass(Number(leg.amount))}`}>
-                {formatMoney(Number(leg.amount), leg.account.currency, { sign: true })}
-              </div>
-            </div>
-          ))}
-          <p className="text-xs text-muted">
-            Transfer legs stay linked and cannot be edited — delete the transfer and
-            recreate it to change anything.
+        {legs.length === 2 ? (
+          <TransferForm
+            accounts={transferAccounts.map(toAccountDTO)}
+            initialFromId={outLeg.accountId}
+            initialToId={inLeg.accountId}
+            transfer={{
+              groupId: transaction.transferGroupId,
+              amount: Math.abs(minorToMajor(outLeg.amount)),
+              toAmount: minorToMajor(inLeg.amount),
+              occurredAt: outLeg.occurredAt.toISOString(),
+              description: outLeg.description ?? "",
+            }}
+          />
+        ) : (
+          <p className="text-sm text-muted">
+            One side of this transfer is missing. Delete it and record it again.
           </p>
-        </div>
+        )}
       </div>
     );
   }

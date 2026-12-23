@@ -1,8 +1,13 @@
 // Server-only budget history: effective-period revisions and past-period overrides.
 import type { BudgetFrequency, PaymentMethod, Prisma, PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { resolveBudgetPeriod } from "@/lib/period";
-import type { FrequencyValue, PaymentMethodValue } from "@/lib/budget-shared";
+import { parseBudgetPeriodLabel, resolveBudgetPeriod, shiftBudgetPeriod } from "@/lib/period";
+import { resyncLoanCategories } from "@/lib/loan-links";
+import {
+  normalizedMonthly,
+  type FrequencyValue,
+  type PaymentMethodValue,
+} from "@/lib/budget-shared";
 import {
   resolveEffectiveBudgetLines,
   type BudgetLineRevisionRecord,
@@ -148,6 +153,99 @@ export async function recordBudgetLineDeletion(
       active: false,
     },
   });
+}
+
+/** How many periods ahead a budget change can be scheduled. */
+export const MAX_PERIODS_AHEAD = 12;
+
+/** Error message when `period` is not a coming period that can be scheduled, else null. */
+export async function schedulePeriodError(userId: string, period: string): Promise<string | null> {
+  const current = await currentBudgetPeriodLabel(prisma, userId);
+  return period > current && period <= shiftBudgetPeriod(current, MAX_PERIODS_AHEAD)
+    ? null
+    : `Pick one of the next ${MAX_PERIODS_AHEAD} budget periods.`;
+}
+
+/**
+ * Save a change that starts in a coming period. The line itself stays as it is
+ * until then; `applyScheduledBudgetChanges` updates it once the period begins.
+ */
+export async function scheduleBudgetLineChange(
+  db: DbClient,
+  existing: LineSnapshotFields,
+  changes: Partial<Omit<LineSnapshotFields, "id" | "userId" | "normalizedMonthly">>,
+  period: string
+): Promise<void> {
+  const current = await currentBudgetPeriodLabel(db, existing.userId);
+  const latestUpTo = (label: string) =>
+    db.budgetLineRevision.findFirst({
+      where: { budgetLineId: existing.id, effectivePeriod: { lte: label } },
+      orderBy: { effectivePeriod: "desc" },
+    });
+  // Without a revision for today, a future one would make the line vanish until then.
+  if (!(await latestUpTo(current))) await recordBudgetLineRevision(db, existing, current);
+  const base = (await latestUpTo(period))!;
+  const next = {
+    name: changes.name ?? base.name,
+    categoryId: changes.categoryId ?? base.categoryId,
+    amount: changes.amount ?? base.amount,
+    frequency: changes.frequency ?? base.frequency,
+    paymentMethod: changes.paymentMethod ?? base.paymentMethod,
+    fundingAccountId:
+      changes.fundingAccountId ?? base.fundingAccountId ?? existing.fundingAccountId,
+    active: changes.active ?? base.active,
+  };
+  await recordBudgetLineRevision(
+    db,
+    {
+      id: existing.id,
+      userId: existing.userId,
+      ...next,
+      normalizedMonthly: BigInt(normalizedMonthly(Number(next.amount), next.frequency)),
+    },
+    period
+  );
+}
+
+/**
+ * Bring budget lines up to date with scheduled changes whose period has begun.
+ * A scheduled revision is one written before its own period started; any later
+ * edit writes a newer revision (or updates that one), so re-running is harmless.
+ */
+export async function applyScheduledBudgetChanges(
+  userId: string,
+  budgetStartDay: number,
+  ref: Date = new Date()
+): Promise<void> {
+  const current = resolveBudgetPeriod(budgetStartDay, ref).label;
+  const latest = await prisma.budgetLineRevision.findMany({
+    where: { userId, effectivePeriod: { lte: current } },
+    orderBy: [{ budgetLineId: "asc" }, { effectivePeriod: "desc" }],
+    distinct: ["budgetLineId"],
+  });
+  const due = latest.filter(
+    (r) => r.createdAt < parseBudgetPeriodLabel(r.effectivePeriod, budgetStartDay)!.start
+  );
+  if (due.length === 0) return;
+  const lines = await prisma.budgetLine.findMany({
+    where: { userId, id: { in: due.map((r) => r.budgetLineId) } },
+  });
+  for (const line of lines) {
+    const r = due.find((d) => d.budgetLineId === line.id)!;
+    const data = {
+      name: r.name,
+      categoryId: r.categoryId,
+      amount: r.amount,
+      frequency: r.frequency,
+      paymentMethod: r.paymentMethod,
+      fundingAccountId: r.fundingAccountId ?? line.fundingAccountId,
+      normalizedMonthly: r.normalizedMonthly,
+      active: r.active,
+    };
+    if (Object.entries(data).every(([k, v]) => line[k as keyof typeof data] === v)) continue;
+    await prisma.budgetLine.update({ where: { id: line.id }, data });
+    if (line.loanAccountId) await resyncLoanCategories(userId, [line.categoryId, r.categoryId]);
+  }
 }
 
 async function loadUserBudgetHistoryInputs(userId: string): Promise<{

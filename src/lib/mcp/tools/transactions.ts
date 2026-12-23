@@ -244,8 +244,8 @@ export const updateTransaction = defineTool({
   title: "Update transaction",
   description:
     "Edit a transaction — recategorize it, fix an amount or date, move it to another account. Only the fields " +
-    "you pass change, and balances are recomputed. Transfer legs cannot be edited: delete the transfer and " +
-    "create it again.",
+    "you pass change, and balances are recomputed. Transfer legs cannot be edited here: use " +
+    "the app, or delete the transfer and create it again.",
   readOnly: false,
   inputSchema: z.object({
     transactionId: z.string(),

@@ -4,7 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { BUDGET_LINE_INCLUDE, toBudgetLineDTO } from "@/lib/budget";
 import { toAccountDTO } from "@/lib/accounts";
 import type { CategoryDTO, CategoryKindValue } from "@/lib/category-shared";
-import type { IncomePlanDTO } from "@/lib/budget-shared";
+import type { IncomePlanDTO, ScheduledChangeDTO } from "@/lib/budget-shared";
+import { MAX_PERIODS_AHEAD } from "@/lib/budget-history";
 import { formatMoney, amountClass } from "@/lib/money";
 import { BudgetManager } from "@/components/budget-manager";
 import { BudgetActualTable } from "@/components/budget-actual-table";
@@ -40,7 +41,9 @@ export default async function BudgetPage(props: {
   const selectedMonth = period.label;
   const currentLabel = currentPeriod.label;
 
-  const [lines, incomeRows, categories, accounts] = await Promise.all([
+  const lastLabel = shiftBudgetPeriod(currentLabel, MAX_PERIODS_AHEAD);
+
+  const [lines, incomeRows, categories, accounts, scheduledRows] = await Promise.all([
     prisma.budgetLine.findMany({
       where: { userId },
       include: BUDGET_LINE_INCLUDE,
@@ -56,7 +59,22 @@ export default async function BudgetPage(props: {
       include: { loanDetails: true },
       orderBy: { createdAt: "asc" },
     }),
+    prisma.budgetLineRevision.findMany({
+      where: { userId, effectivePeriod: { gt: currentLabel } },
+      orderBy: { effectivePeriod: "asc" },
+    }),
   ]);
+  const scheduled: ScheduledChangeDTO[] = scheduledRows.map((r) => ({
+    budgetLineId: r.budgetLineId,
+    period: r.effectivePeriod,
+    starts: localDate(parseBudgetPeriodLabel(r.effectivePeriod, budgetStartDay)!.start),
+    normalizedMonthly: Number(r.normalizedMonthly),
+    active: r.active,
+  }));
+  const comingPeriods = Array.from({ length: MAX_PERIODS_AHEAD }, (_, i) => {
+    const value = shiftBudgetPeriod(currentLabel, i + 1);
+    return { value, label: formatBudgetPeriod(parseBudgetPeriodLabel(value, budgetStartDay)!) };
+  });
 
   const budgetLines = lines.map(toBudgetLineDTO);
   const incomePlan: IncomePlanDTO[] = incomeRows.map((i) => ({
@@ -92,6 +110,7 @@ export default async function BudgetPage(props: {
 
   const actualRows = await budgetVsActual(userId, selectedMonth, period.start, period.end);
   const isPast = selectedMonth < currentLabel;
+  const isFuture = selectedMonth > currentLabel;
 
   return (
     <div className="space-y-8">
@@ -162,15 +181,21 @@ export default async function BudgetPage(props: {
             <Link
               href={`/budget?month=${shiftBudgetPeriod(selectedMonth, 1)}`}
               className={`btn-ghost px-2.5! py-1! ${
-                selectedMonth >= currentLabel ? "pointer-events-none opacity-40" : ""
+                selectedMonth >= lastLabel ? "pointer-events-none opacity-40" : ""
               }`}
               aria-label="Next period"
-              aria-disabled={selectedMonth >= currentLabel}
+              aria-disabled={selectedMonth >= lastLabel}
             >
               ›
             </Link>
           </div>
         </div>
+        {isFuture && (
+          <p className="text-xs text-muted mb-3">
+            Coming period: {formatMoney(actualRows.reduce((sum, r) => sum + r.budgeted, 0), REPORTING_CURRENCY)}{" "}
+            planned. To change it, edit a budget line below and choose when it starts.
+          </p>
+        )}
         {isPast && (
           <p className="text-xs text-muted mb-3">
             Past period — changes to budget lines below apply from {currentLabel} onward. Click the pencil to adjust a category for {selectedMonth}.
@@ -192,6 +217,8 @@ export default async function BudgetPage(props: {
         categories={categoryDTOs}
         accounts={accounts.map(toAccountDTO)}
         today={localDate()}
+        scheduled={scheduled}
+        comingPeriods={comingPeriods}
       />
     </div>
   );

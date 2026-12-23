@@ -64,6 +64,12 @@ export const transactionInput = z.object({
   notes: z.string().trim().max(2000).nullish(),
 });
 
+/** Creating also accepts the bank alert it records and a duplicate-warning override. */
+export const newTransactionInput = transactionInput.extend({
+  rawEmailId: z.string().min(1).optional(),
+  allowDuplicate: z.boolean().optional(),
+});
+
 export type TransactionInput = z.infer<typeof transactionInput>;
 
 export const transferInput = z
@@ -108,6 +114,8 @@ export const budgetLineInput = z.object({
   paymentMethod: z.enum(PAYMENT_METHODS),
   fundingAccountId: z.string().min(1),
   active: z.boolean().optional(),
+  /** "YYYY-MM": start in this coming budget period instead of now. */
+  effectivePeriod: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
   loanAccountId: z.string().min(1).nullable().optional(),
   countPast: z.boolean().optional(),
   /** First due date, "YYYY-MM-DD"; null makes it an ordinary line again. */

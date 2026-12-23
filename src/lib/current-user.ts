@@ -4,6 +4,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { applyScheduledBudgetChanges } from "@/lib/budget-history";
 
 /**
  * API routes: current user id, or null (the route responds 401 itself).
@@ -16,9 +17,13 @@ export const getUserId = cache(async (): Promise<string | null> => {
   if (!userId) return null;
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { sessionVersion: true },
+    select: { sessionVersion: true, budgetStartDay: true },
   });
   if (!user || user.sessionVersion !== (session.sessionVersion ?? 0)) return null;
+  // Every page and route passes through here, so no reader sees last period's budget.
+  await applyScheduledBudgetChanges(userId, user.budgetStartDay).catch((e) =>
+    console.error("Applying scheduled budget changes failed", e)
+  );
   return userId;
 });
 

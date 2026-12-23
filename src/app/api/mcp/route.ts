@@ -5,6 +5,8 @@
 // here: a cookie-authenticated endpoint that mutates the ledger would be
 // reachable by any site the user's browser visits. A bearer token can only be
 // sent by something the user gave it to.
+import { applyScheduledBudgetChanges } from "@/lib/budget-history";
+import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
 import {
   authenticateToken,
@@ -74,6 +76,14 @@ export async function POST(req: NextRequest) {
   } catch {
     return rpcError(ErrorCode.ParseError, "Request body is not valid JSON.", 400);
   }
+
+  const { budgetStartDay } = await prisma.user.findUniqueOrThrow({
+    where: { id: token.userId },
+    select: { budgetStartDay: true },
+  });
+  await applyScheduledBudgetChanges(token.userId, budgetStartDay).catch((e) =>
+    console.error("Applying scheduled budget changes failed", e)
+  );
 
   const ctx: ToolContext = { userId: token.userId, scope: token.scope };
 
