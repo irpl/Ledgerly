@@ -11,7 +11,11 @@ export default defineConfig({
   test: {
     environment: "node",
     globalSetup: "./tests/global-setup.ts",
+    // next-auth imports "next/server" without an extension, which only a bundler resolves.
+    server: { deps: { inline: ["next-auth"] } },
     env: {
+      AUTH_SECRET: "test-secret",
+      AUTH_URL: "http://test/api/auth",
       DATABASE_URL: TEST_DATABASE_URL,
       INBOUND_EMAIL_SECRET: "dev-inbound-secret-change-me",
     },

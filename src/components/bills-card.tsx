@@ -1,151 +1,93 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { AlertTriangle, CalendarClock, CheckCircle2, Undo2 } from "lucide-react";
 import type { BillDTO } from "@/lib/bills-shared";
 import { formatDueDate } from "@/lib/bills-shared";
 import { formatMoney } from "@/lib/money";
+import { FormError } from "@/components/fields";
+import { Button } from "@/components/ui";
+import { useSend } from "@/components/use-form";
 
-type Row = {
-  key: string;
-  bill: BillDTO;
-  /** The due date this row is about. */
-  date: string;
-  state: "overdue" | "due" | "upcoming";
-  /** Further unpaid dates for this bill beyond the one shown. */
-  more: number;
-};
-
-function rows(bills: BillDTO[]): Row[] {
-  const due: Row[] = [];
-  const settled: Row[] = [];
-  for (const bill of bills) {
-    // One row per bill, about its oldest unpaid date; Mark paid ticks that one off.
-    const first = bill.due[0];
-    if (first) {
-      due.push({
-        key: bill.budgetLineId,
-        bill,
-        date: first.date,
-        state: first.overdue ? "overdue" : "due",
-        more: bill.dueCount - 1,
-      });
-    } else {
-      settled.push({ key: bill.budgetLineId, bill, date: bill.nextUnpaid, state: "upcoming", more: 0 });
-    }
+/** What one bill's row says, about its oldest unpaid date. */
+function describe(bill: BillDTO, today: string) {
+  const last = bill.lastPaid;
+  const date = formatDueDate(bill.nextUnpaid, today);
+  if (bill.nextUnpaid < today) return { Icon: AlertTriangle, color: "text-negative", text: `Overdue since ${date}` };
+  if (bill.dueCount > 0) {
+    const text = bill.nextUnpaid === today ? "Due today" : `Due ${date}`;
+    return { Icon: CalendarClock, color: "text-warning", text };
   }
-  due.sort((a, b) => a.date.localeCompare(b.date));
-  settled.sort((a, b) => a.date.localeCompare(b.date));
-  return [...due, ...settled];
+  if (!last) return { Icon: CalendarClock, color: "text-muted", text: `Next due ${date}` };
+  const paidOn = last.paidOn ? ` ${formatDueDate(last.paidOn, today)}` : "";
+  const text = `Paid${paidOn}${last.byMark ? " (ticked off)" : ""} · next due ${date}`;
+  return { Icon: CheckCircle2, color: "text-positive", text };
 }
 
+/** Bills that need paying first, then the rest, each by date. */
+const sortKey = (bill: BillDTO) => `${bill.dueCount > 0 ? 0 : 1} ${bill.nextUnpaid}`;
+
 export function BillsCard({ bills, today }: { bills: BillDTO[]; today: string }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useSend();
+  const mark = (bill: BillDTO, method: "POST" | "DELETE", dueDate: string) =>
+    run(
+      `/api/budget-lines/${bill.budgetLineId}/paid`,
+      method,
+      { dueDate },
+      "Couldn't save that. Try again."
+    );
 
-  async function mark(row: Row, method: "POST" | "DELETE", date: string) {
-    setBusy(row.key);
-    setError(null);
-    try {
-      const res = await fetch(`/api/budget-lines/${row.bill.budgetLineId}/paid`, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dueDate: date }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.error ?? "Couldn't save that. Try again.");
-        return;
-      }
-      router.refresh();
-    } catch {
-      setError("Couldn't reach the server. Check your connection and try again.");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const all = rows(bills);
   return (
     <div className="card p-0! overflow-hidden">
       <ul className="divide-y divide-border-subtle">
-        {all.map((row) => {
-          const { bill } = row;
-          const last = bill.lastPaid;
-          return (
-            <li key={row.key} className="flex items-center gap-3 p-3 sm:px-4">
-              {row.state === "overdue" ? (
-                <AlertTriangle size={18} className="shrink-0 text-negative" aria-hidden />
-              ) : row.state === "due" ? (
-                <CalendarClock size={18} className="shrink-0 text-warning" aria-hidden />
-              ) : last ? (
-                <CheckCircle2 size={18} className="shrink-0 text-positive" aria-hidden />
-              ) : (
-                <CalendarClock size={18} className="shrink-0 text-muted" aria-hidden />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="font-medium truncate">{bill.name}</div>
-                <div className="text-xs text-muted">
-                  {row.state === "overdue" && (
-                    <span className="text-negative">Overdue since {formatDueDate(row.date, today)}</span>
-                  )}
-                  {row.state === "due" &&
-                    (row.date === today ? (
-                      <span className="text-warning">Due today</span>
-                    ) : (
-                      <span className="text-warning">Due {formatDueDate(row.date, today)}</span>
-                    ))}
-                  {row.more > 0 && (
-                    <span className="text-negative">
-                      {" "}
-                      · {row.more} more unpaid
-                    </span>
-                  )}
-                  {row.state === "upcoming" &&
-                    (last ? (
-                      <>
-                        Paid
-                        {last.paidOn ? ` ${formatDueDate(last.paidOn, today)}` : ""}
-                        {last.byMark ? " (ticked off)" : ""} · next due{" "}
-                        {formatDueDate(row.date, today)}
-                      </>
-                    ) : (
-                      <>Next due {formatDueDate(row.date, today)}</>
-                    ))}
+        {[...bills]
+          .sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
+          .map((bill) => {
+            const { Icon, color, text } = describe(bill, today);
+            const due = bill.dueCount > 0;
+            const last = bill.lastPaid;
+            return (
+              <li key={bill.budgetLineId} className="flex items-center gap-3 p-3 sm:px-4">
+                <Icon size={18} className={`shrink-0 ${color}`} aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium truncate">{bill.name}</div>
+                  <div className="text-xs text-muted">
+                    <span className={due ? color : ""}>{text}</span>
+                    {bill.dueCount > 1 && (
+                      <span className="text-negative"> · {bill.dueCount - 1} more unpaid</span>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <span className="amount text-sm whitespace-nowrap">
-                {formatMoney(bill.amount, bill.currency)}
-              </span>
-              {row.state !== "upcoming" ? (
-                <button
-                  onClick={() => mark(row, "POST", row.date)}
-                  disabled={busy !== null}
-                  className="btn-ghost px-2.5! py-1.5! text-xs whitespace-nowrap"
-                  aria-label={`Mark ${bill.name} paid for ${formatDueDate(row.date, today)}`}
-                >
-                  Mark paid
-                </button>
-              ) : last?.byMark ? (
-                <button
-                  onClick={() => mark(row, "DELETE", last.date)}
-                  disabled={busy !== null}
-                  className="btn-ghost p-2!"
-                  aria-label={`Undo marking ${bill.name} paid`}
-                  title="Undo mark paid"
-                >
-                  <Undo2 size={15} aria-hidden />
-                </button>
-              ) : (
-                <span className="w-8" aria-hidden />
-              )}
-            </li>
-          );
-        })}
+                <span className="amount text-sm whitespace-nowrap">
+                  {formatMoney(bill.amount, bill.currency)}
+                </span>
+                {due ? (
+                  // Ticks off the date the row is about.
+                  <button
+                    onClick={() => mark(bill, "POST", bill.nextUnpaid)}
+                    disabled={busy}
+                    className="btn-ghost px-2.5! py-1.5! text-xs whitespace-nowrap"
+                    aria-label={`Mark ${bill.name} paid for ${formatDueDate(bill.nextUnpaid, today)}`}
+                  >
+                    Mark paid
+                  </button>
+                ) : last?.byMark ? (
+                  <Button
+                    icon={Undo2}
+                    size={15}
+                    onClick={() => mark(bill, "DELETE", last.date)}
+                    disabled={busy}
+                    className="btn-ghost p-2!"
+                    aria-label={`Undo marking ${bill.name} paid`}
+                    title="Undo mark paid"
+                  />
+                ) : (
+                  <span className="w-8" aria-hidden />
+                )}
+              </li>
+            );
+          })}
       </ul>
-      {error && <p className="px-4 pb-3 text-sm text-negative">{error}</p>}
+      <FormError error={error} className="px-4 pb-3 text-sm" />
     </div>
   );
 }

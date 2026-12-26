@@ -1,67 +1,78 @@
 // Server-only dashboard analytics. Transfers (transferGroupId != null) are
-// excluded from all income/expense rollups per §3.2.
+// excluded from all income/expense rollups per §3.2, and currencies are never
+// added together: every rollup is keyed by account currency.
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { localDate } from "@/lib/dates";
 import { monthLabel } from "@/lib/period";
-import { getBudgetLinesForPeriod } from "@/lib/budget-history";
+import { budgetsForPeriods } from "@/lib/budget-history";
+import { REPORTING_CURRENCY } from "@/lib/reporting-currency";
 
-export type MonthlyIncomeExpense = {
-  month: string; // "2026-07"
-  income: number; // minor units, positive
-  expense: number; // minor units, positive
-};
+/** Confirmed, non-transfer transactions in the range, grouped by account currency. */
+async function flowsByCurrency(
+  userId: string,
+  occurredAt: Prisma.DateTimeFilter,
+  accountId?: string,
+  amount?: Prisma.BigIntFilter
+) {
+  const rows = await prisma.transaction.findMany({
+    where: {
+      account: { userId },
+      accountId,
+      status: "confirmed",
+      transferGroupId: null,
+      occurredAt,
+      amount,
+    },
+    select: {
+      amount: true,
+      occurredAt: true,
+      categoryId: true,
+      category: { select: { name: true } },
+      account: { select: { currency: true } },
+    },
+  });
+  const flows = rows.map((row) => ({ ...row, amount: Number(row.amount) }));
+  return Map.groupBy(flows, (flow) => flow.account.currency);
+}
 
-/** Income vs expense per month for the last `months` months, grouped by account currency. */
+/** Positive minor units. */
+export type IncomeExpenseTotals = { income: number; expense: number };
+
+function totalsOf(flows: { amount: number }[]): IncomeExpenseTotals {
+  const totals = { income: 0, expense: 0 };
+  for (const { amount } of flows) {
+    if (amount >= 0) totals.income += amount;
+    else totals.expense -= amount;
+  }
+  return totals;
+}
+
+const mapValues = <T, R>(map: Map<string, T>, change: (value: T) => R): Map<string, R> =>
+  new Map([...map].map(([key, value]) => [key, change(value)]));
+
+/** Period totals per currency. */
+export async function periodTotals(userId: string, start: Date, end: Date, accountId?: string) {
+  return mapValues(await flowsByCurrency(userId, { gte: start, lt: end }, accountId), totalsOf);
+}
+
+export type MonthlyIncomeExpense = IncomeExpenseTotals & { month: string }; // "2026-07"
+
+/** Income vs expense per month for the last `months` months, every month present. */
 export async function monthlyIncomeExpense(
   userId: string,
   months: number,
   accountId?: string
 ): Promise<Map<string, MonthlyIncomeExpense[]>> {
   const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth() - (months - 1), 1);
-
-  const rows = await prisma.transaction.findMany({
-    where: {
-      account: { userId },
-      status: "confirmed",
-      transferGroupId: null,
-      occurredAt: { gte: start },
-      ...(accountId ? { accountId } : {}),
-    },
-    select: { amount: true, occurredAt: true, account: { select: { currency: true } } },
+  const starts = Array.from(
+    { length: months },
+    (_, i) => new Date(now.getFullYear(), now.getMonth() - (months - 1) + i, 1)
+  );
+  return mapValues(await flowsByCurrency(userId, { gte: starts[0] }, accountId), (flows) => {
+    const byMonth = Map.groupBy(flows, (flow) => monthLabel(flow.occurredAt));
+    return starts.map(monthLabel).map((month) => ({ month, ...totalsOf(byMonth.get(month) ?? []) }));
   });
-
-  const byCurrency = new Map<string, Map<string, MonthlyIncomeExpense>>();
-  for (const row of rows) {
-    const currency = row.account.currency;
-    const label = monthLabel(row.occurredAt);
-    let monthsMap = byCurrency.get(currency);
-    if (!monthsMap) {
-      monthsMap = new Map();
-      byCurrency.set(currency, monthsMap);
-    }
-    let bucket = monthsMap.get(label);
-    if (!bucket) {
-      bucket = { month: label, income: 0, expense: 0 };
-      monthsMap.set(label, bucket);
-    }
-    const amount = Number(row.amount);
-    if (amount >= 0) bucket.income += amount;
-    else bucket.expense += Math.abs(amount);
-  }
-
-  // Fill empty months so the x-axis is continuous.
-  const labels: string[] = [];
-  for (let i = months - 1; i >= 0; i--) {
-    labels.push(monthLabel(new Date(now.getFullYear(), now.getMonth() - i, 1)));
-  }
-  const result = new Map<string, MonthlyIncomeExpense[]>();
-  for (const [currency, monthsMap] of byCurrency) {
-    result.set(
-      currency,
-      labels.map((label) => monthsMap.get(label) ?? { month: label, income: 0, expense: 0 })
-    );
-  }
-  return result;
 }
 
 export type CategorySpend = {
@@ -70,90 +81,23 @@ export type CategorySpend = {
   spent: number; // minor units, positive
 };
 
-/** Confirmed non-transfer expense totals per category in [start, end), grouped by currency. */
+/** Expense totals per category in [start, end), biggest first. */
 export async function categorySpend(
   userId: string,
   start: Date,
   end: Date,
   accountId?: string
 ): Promise<Map<string, CategorySpend[]>> {
-  const rows = await prisma.transaction.findMany({
-    where: {
-      account: { userId },
-      status: "confirmed",
-      transferGroupId: null,
-      amount: { lt: 0 },
-      occurredAt: { gte: start, lt: end },
-      ...(accountId ? { accountId } : {}),
-    },
-    select: {
-      amount: true,
-      categoryId: true,
-      category: { select: { name: true } },
-      account: { select: { currency: true } },
-    },
-  });
-
-  const byCurrency = new Map<string, Map<string, CategorySpend>>();
-  for (const row of rows) {
-    const currency = row.account.currency;
-    const key = row.categoryId ?? "__uncategorized";
-    let catMap = byCurrency.get(currency);
-    if (!catMap) {
-      catMap = new Map();
-      byCurrency.set(currency, catMap);
-    }
-    let entry = catMap.get(key);
-    if (!entry) {
-      entry = {
-        categoryId: row.categoryId,
-        name: row.category?.name ?? "Uncategorized",
-        spent: 0,
-      };
-      catMap.set(key, entry);
-    }
-    entry.spent += Math.abs(Number(row.amount));
-  }
-
-  const result = new Map<string, CategorySpend[]>();
-  for (const [currency, catMap] of byCurrency) {
-    result.set(
-      currency,
-      [...catMap.values()].sort((a, b) => b.spent - a.spent)
-    );
-  }
-  return result;
-}
-
-export type IncomeExpenseTotals = { income: number; expense: number };
-
-/** Period totals per currency (confirmed, non-transfer). */
-export async function periodTotals(
-  userId: string,
-  start: Date,
-  end: Date,
-  accountId?: string
-): Promise<Map<string, IncomeExpenseTotals>> {
-  const rows = await prisma.transaction.findMany({
-    where: {
-      account: { userId },
-      status: "confirmed",
-      transferGroupId: null,
-      occurredAt: { gte: start, lt: end },
-      ...(accountId ? { accountId } : {}),
-    },
-    select: { amount: true, account: { select: { currency: true } } },
-  });
-  const result = new Map<string, IncomeExpenseTotals>();
-  for (const row of rows) {
-    const currency = row.account.currency;
-    const totals = result.get(currency) ?? { income: 0, expense: 0 };
-    const amount = Number(row.amount);
-    if (amount >= 0) totals.income += amount;
-    else totals.expense += Math.abs(amount);
-    result.set(currency, totals);
-  }
-  return result;
+  const range = { gte: start, lt: end };
+  return mapValues(await flowsByCurrency(userId, range, accountId, { lt: 0 }), (flows) =>
+    [...Map.groupBy(flows, (flow) => flow.categoryId)]
+      .map(([categoryId, group]) => ({
+        categoryId,
+        name: group[0].category?.name ?? "Uncategorized",
+        spent: totalsOf(group).expense,
+      }))
+      .sort((a, b) => b.spent - a.spent)
+  );
 }
 
 export type BalancePoint = { date: string; balance: number };
@@ -169,32 +113,25 @@ export async function runningBalance(accountId: string, days: number): Promise<B
     select: { currentBalance: true },
   });
   const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
-
+  const dayAt = (ago: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago);
   const rows = await prisma.transaction.findMany({
-    where: { accountId, status: "confirmed", occurredAt: { gte: start } },
+    where: { accountId, status: "confirmed", occurredAt: { gte: dayAt(days - 1) } },
     select: { amount: true, occurredAt: true },
-    orderBy: { occurredAt: "desc" },
   });
+  const byDay = Map.groupBy(rows, (row) => localDate(row.occurredAt));
 
-  // Walk backwards from today's cached balance.
-  const dayKey = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const deltaByDay = new Map<string, number>();
-  for (const row of rows) {
-    const key = dayKey(row.occurredAt);
-    deltaByDay.set(key, (deltaByDay.get(key) ?? 0) + Number(row.amount));
-  }
-
+  // Walk backwards from the cached balance, first undoing anything dated after today.
   const points: BalancePoint[] = [];
   let balance = Number(account.currentBalance);
-  for (let i = 0; i < days; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-    const key = dayKey(d);
-    points.push({ date: key, balance });
-    balance -= deltaByDay.get(key) ?? 0;
+  for (const [day, later] of byDay) {
+    if (day > localDate(now)) for (const row of later) balance -= Number(row.amount);
   }
-  return points.reverse();
+  for (let ago = 0; ago < days; ago++) {
+    const date = localDate(dayAt(ago));
+    points.unshift({ date, balance });
+    for (const row of byDay.get(date) ?? []) balance -= Number(row.amount);
+  }
+  return points;
 }
 
 export type BudgetActualRow = {
@@ -207,20 +144,25 @@ export type BudgetActualRow = {
 };
 
 /**
- * Budget vs actual by category for one period (§ Table 3-1):
- * - budgeted = Σ normalizedMonthly of the category's budget lines active as of
- *   `periodLabel` (from BudgetLineRevision), unless a manual past-period
- *   `budgetOverride` is stored on BudgetPeriodActual.
- * - spent = Σ confirmed non-transfer expenses in [start, end).
- * Rows are persisted into BudgetPeriodActual (preserving any overrides).
+ * Budget vs actual by category for one period (§ Table 3-1), in one currency:
+ * - budgeted = see budgetsForPeriods.
+ * - spent = Σ confirmed non-transfer expenses in [start, end) on accounts in `currency`.
+ * The BudgetPeriodActual snapshot exists only in the reporting currency; other
+ * currencies are worked out and returned without being stored.
  */
-export async function budgetVsActual(userId: string, periodLabel: string, start: Date, end: Date) {
-  const [lines, spendRows, overrideRows] = await Promise.all([
-    getBudgetLinesForPeriod(userId, periodLabel),
+export async function budgetVsActual(
+  userId: string,
+  periodLabel: string,
+  start: Date,
+  end: Date,
+  currency: string = REPORTING_CURRENCY
+): Promise<BudgetActualRow[]> {
+  const [[{ budgeted, overridden }], spending] = await Promise.all([
+    budgetsForPeriods(userId, [periodLabel], currency),
     prisma.transaction.groupBy({
       by: ["categoryId"],
       where: {
-        account: { userId },
+        account: { userId, currency },
         status: "confirmed",
         transferGroupId: null,
         amount: { lt: 0 },
@@ -229,88 +171,42 @@ export async function budgetVsActual(userId: string, periodLabel: string, start:
       },
       _sum: { amount: true },
     }),
-    prisma.budgetPeriodActual.findMany({
-      where: {
-        periodLabel,
-        category: { userId },
-        budgetOverride: { not: null },
-      },
-      select: { categoryId: true, budgetOverride: true },
-    }),
   ]);
-
-  const budgetedByCategory = new Map<string, number>();
-  for (const line of lines) {
-    budgetedByCategory.set(
-      line.categoryId,
-      (budgetedByCategory.get(line.categoryId) ?? 0) + line.normalizedMonthly
-    );
-  }
-
-  const overriddenCategories = new Set<string>();
-  for (const row of overrideRows) {
-    if (row.budgetOverride === null) continue;
-    overriddenCategories.add(row.categoryId);
-    const override = Number(row.budgetOverride);
-    if (override === 0) budgetedByCategory.delete(row.categoryId);
-    else budgetedByCategory.set(row.categoryId, override);
-  }
-
-  const spentByCategory = new Map<string, number>();
-  for (const row of spendRows) {
-    if (row.categoryId) {
-      spentByCategory.set(row.categoryId, Math.abs(Number(row._sum.amount ?? 0n)));
-    }
-  }
-
-  const categoryIds = [...new Set([...budgetedByCategory.keys(), ...spentByCategory.keys()])];
-  if (categoryIds.length === 0) {
-    await prisma.budgetPeriodActual.deleteMany({
-      where: { periodLabel, category: { userId }, budgetOverride: null },
-    });
-    return [] as BudgetActualRow[];
-  }
-
+  const spent = new Map(spending.map((row) => [row.categoryId, -Number(row._sum.amount)]));
+  const ids = [...budgeted.keys(), ...spending.map((row) => row.categoryId!)];
   const categories = await prisma.category.findMany({
-    where: { id: { in: categoryIds }, userId },
+    where: { userId, id: { in: ids } },
     select: { id: true, name: true },
   });
-  const nameById = new Map(categories.map((c) => [c.id, c.name]));
-
-  const result: BudgetActualRow[] = categoryIds
-    .map((categoryId) => ({
-      categoryId,
-      name: nameById.get(categoryId) ?? "Unknown",
-      budgeted: budgetedByCategory.get(categoryId) ?? 0,
-      spent: spentByCategory.get(categoryId) ?? 0,
-      overridden: overriddenCategories.has(categoryId),
+  const rows = categories
+    .map(({ id, name }) => ({
+      categoryId: id,
+      name,
+      budgeted: budgeted.get(id) ?? 0,
+      spent: spent.get(id) ?? 0,
+      overridden: overridden.has(id),
     }))
-    .sort((a, b) => b.budgeted - a.budgeted || b.spent - a.spent);
+    .sort((a, b) => b.budgeted - a.budgeted || b.spent - a.spent || a.name.localeCompare(b.name));
+  if (currency !== REPORTING_CURRENCY) return rows;
 
-  // Materialize the period's snapshot (mirrors the sheet's Table 3-1 history),
-  // removing stale non-overridden rows whose line was removed with zero spend.
+  // Materialize the period's snapshot (mirrors the sheet's Table 3-1 history).
+  // A category with nothing budgeted or spent any more loses its row, unless the row
+  // holds an override (kept from when this period was a past one).
+  const stale = {
+    periodLabel,
+    category: { userId },
+    categoryId: { notIn: rows.map((row) => row.categoryId) },
+  };
   await prisma.$transaction([
-    prisma.budgetPeriodActual.deleteMany({
-      where: {
-        periodLabel,
-        category: { userId },
-        budgetOverride: null,
-        categoryId: { notIn: categoryIds },
-      },
-    }),
-    ...result.map((row) =>
+    prisma.budgetPeriodActual.deleteMany({ where: { ...stale, budgetOverride: null } }),
+    prisma.budgetPeriodActual.updateMany({ where: stale, data: { budgeted: 0n, spent: 0n } }),
+    ...rows.map(({ categoryId, budgeted, spent }) =>
       prisma.budgetPeriodActual.upsert({
-        where: { periodLabel_categoryId: { periodLabel, categoryId: row.categoryId } },
-        update: { budgeted: BigInt(row.budgeted), spent: BigInt(row.spent) },
-        create: {
-          periodLabel,
-          categoryId: row.categoryId,
-          budgeted: BigInt(row.budgeted),
-          spent: BigInt(row.spent),
-        },
+        where: { periodLabel_categoryId: { periodLabel, categoryId } },
+        update: { budgeted, spent },
+        create: { periodLabel, categoryId, budgeted, spent },
       })
     ),
   ]);
-
-  return result;
+  return rows;
 }

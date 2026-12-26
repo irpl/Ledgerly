@@ -1,10 +1,10 @@
 import { AccountForm } from "@/components/account-form";
+import { Page } from "@/components/ui";
 
 export default function NewAccountPage() {
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold">New account</h1>
+    <Page title="New account">
       <AccountForm />
-    </div>
+    </Page>
   );
 }

@@ -28,14 +28,14 @@ ingestion working end-to-end (Cloudflare Email Routing → Worker →
 | 7 | PWA (manifest/SW/offline), CSV export, Dockerfile + deploy docs | done |
 | 8 | MCP server: Claude connects with a personal token and manages the ledger | done |
 
-Phase 8 is beyond the original spec: `POST /api/mcp` exposes 37 tools over the
+Phase 8 is beyond the original spec: `POST /api/mcp` exposes 39 tools over the
 Model Context Protocol, authenticated with personal bearer tokens managed in
 Settings → Claude / MCP access. Setup and the tool catalog are in
 `docs/mcp-server.md`. Deploying it needs the `20260911120000_api_tokens`
 migration, which `prisma migrate deploy` applies on container boot.
 
 The FX/combined-currency toggle (spec §3.1, optional, off by default) was
-intentionally **not** built — the `FxRate` table and seed exist; the toggle,
+intentionally **not** built — the `FxRate` table exists; the toggle,
 daily fetch, and converted rollups do not.
 
 ## To resume development
@@ -45,7 +45,7 @@ npx prisma dev --detach    # Prisma Postgres local server (NOT Docker — see AG
 # ports change per restart: check `npx prisma dev ls`, then update
 # DATABASE_URL / SHADOW_DATABASE_URL in .env
 npm run dev                # http://localhost:3000
-# login: ADMIN_EMAIL / ADMIN_PASSWORD from .env (seeded; re-run npx prisma db seed after changing)
+# login: ADMIN_EMAIL / ADMIN_PASSWORD from .env (seeded once; set ADMIN_PASSWORD_RESET=1 to change it by re-seeding)
 ```
 
 Schema changes: edit `prisma/schema.prisma` → `npx prisma db push` (local dev;
@@ -84,14 +84,12 @@ SQL offline with `prisma migrate diff` into `prisma/migrations/`.
   JMD-converted net-worth figure behind a toggle.
 - Custom date range for the dashboard period selector (presets only today:
   this month / last month / this year).
-- Recurring-transaction reminders from budget lines; receipt uploads;
-  rule-based auto-categorization; scheduled email/report digests.
-- Mobile bottom nav has 7 items (Settings is sidebar-only) — could use a
-  "More" sheet.
+- Receipt uploads; scheduled email/report digests; CSV import.
+- A refund counts as income, not as less spending in its category.
 - Income plan + surplus/deficit assume the reporting currency (JMD); budget
   lines funded from non-JMD accounts show as separate expense cards but don't
   fold into the surplus figure.
-- The inbound-email rate limiter is in-memory (fine for the single-container
+- The inbound-email and sign-in rate limiters are in memory (fine for the single-container
   deploy; revisit if ever scaled out).
 
 ## Conventions worth knowing (details in AGENTS.md)
@@ -99,7 +97,7 @@ SQL offline with `prisma migrate diff` into `prisma/migrations/`.
 - Money = signed BigInt minor units; out negative, in positive; DTOs convert
   to Number at the API boundary.
 - Transfers = two transactions sharing `transferGroupId`; excluded from every
-  income/expense rollup; edit blocked, delete removes both legs.
+  income/expense rollup; edited and deleted as a pair.
 - `pending_review` transactions never affect balances until confirmed.
 - Client components must not import `@/lib/prisma` (or anything that does) —
   use the `*-shared.ts` modules.

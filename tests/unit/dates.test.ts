@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { localDate, localInputsToISO, localTime } from "@/lib/dates";
+import { localDate, localInputsToISO, localTime, localDayStart } from "@/lib/dates";
 
 // The production server runs with TZ=America/Jamaica (UTC−5, no DST); pin it
 // here so these tests don't depend on the machine running them.
@@ -26,5 +26,15 @@ describe("local date helpers", () => {
     // 8:10 pm Fri 2 Oct in Kingston is already 3 Oct in UTC.
     expect(localDate("2026-10-03T01:10:00.000Z")).toBe("2026-10-02");
     expect(localTime("2026-10-03T01:10:00.000Z")).toBe("20:10");
+  });
+});
+
+describe("localDayStart", () => {
+  it("is local midnight, optionally days later", () => {
+    expect(localDayStart("2026-07-31")).toEqual(new Date(2026, 6, 31));
+    expect(localDayStart("2026-07-31", 1)).toEqual(new Date(2026, 7, 1));
+  });
+  it.each(["2026-02-30", "2026-13-01", "31/07/2026", ""])("rejects %j", (d) => {
+    expect(localDayStart(d)).toBeNull();
   });
 });

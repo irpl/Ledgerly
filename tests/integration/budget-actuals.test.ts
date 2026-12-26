@@ -201,7 +201,7 @@ describe("budgetVsActual (spec Table 3-1)", () => {
     expect(novByName.Gym).toBeUndefined();
 
     // Dashboard multi-period helper sums each month's historical budget.
-    const octNovTotal = await plannedExpensesForPeriods(user.id, ["2026-10", "2026-11"], "JMD", "JMD");
+    const octNovTotal = await plannedExpensesForPeriods(user.id, ["2026-10", "2026-11"], "JMD");
     expect(octNovTotal).toBe(800_000 + 500_000 + 1_000_000 + 10_000_000);
   });
 
@@ -228,32 +228,20 @@ describe("budgetVsActual (spec Table 3-1)", () => {
     await recordBudgetLineRevision(prisma, line, "2026-09");
 
     // Current period ("2026-11" as of 2026-11-28) cannot be overridden.
-    const rejected = await setPeriodBudgetOverride(
-      user.id,
-      "2026-11",
-      utilities.id,
-      800_000,
-      new Date(2026, 10, 28)
-    );
-    expect(rejected.ok).toBe(false);
+    await expect(
+      setPeriodBudgetOverride(user.id, "2026-11", utilities.id, 800_000n, new Date(2026, 10, 28))
+    ).rejects.toThrow("Only past periods");
 
     // Past period ("2026-10") can be adjusted and then reset.
-    const adjusted = await setPeriodBudgetOverride(
-      user.id,
-      "2026-10",
-      utilities.id,
-      800_000,
-      new Date(2026, 10, 28)
-    );
-    expect(adjusted.ok).toBe(true);
+    await setPeriodBudgetOverride(user.id, "2026-10", utilities.id, 800_000n, new Date(2026, 10, 28));
 
     const octAdjusted = await budgetVsActual(user.id, "2026-10", new Date(2026, 9, 1), new Date(2026, 10, 1));
     expect(octAdjusted[0]).toMatchObject({ budgeted: 800_000, overridden: true });
 
-    // Setting override to 0 hides a zero-spend category and persists the 0 override.
-    await setPeriodBudgetOverride(user.id, "2026-10", utilities.id, 0, new Date(2026, 10, 28));
-    const octHidden = await budgetVsActual(user.id, "2026-10", new Date(2026, 9, 1), new Date(2026, 10, 1));
-    expect(octHidden).toHaveLength(0);
+    // A category set to 0 with no spending keeps its row, which has the way back.
+    await setPeriodBudgetOverride(user.id, "2026-10", utilities.id, 0n, new Date(2026, 10, 28));
+    const octZero = await budgetVsActual(user.id, "2026-10", new Date(2026, 9, 1), new Date(2026, 10, 1));
+    expect(octZero).toMatchObject([{ name: "Utilities", budgeted: 0, spent: 0, overridden: true }]);
 
     // Resetting override restores the saved revision (1,000,000).
     await setPeriodBudgetOverride(user.id, "2026-10", utilities.id, null, new Date(2026, 10, 28));

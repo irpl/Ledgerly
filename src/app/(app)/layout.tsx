@@ -1,20 +1,32 @@
-import { SidebarNav, BottomNav } from "@/components/nav";
+import { SidebarNav, BottomNav, type Badges } from "@/components/nav";
 import { AddTransactionFab } from "@/components/fab";
 import { APP_VERSION } from "@/lib/version";
+import { prisma } from "@/lib/prisma";
 import { getUserId } from "@/lib/current-user";
 import { billsDueCount } from "@/lib/bills";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  // Bills overdue or due soon show as a count on Dashboard, where the Bills card is.
-  // A failure here must never take the whole app down, so it falls back to no badge.
+  // Bills overdue or due soon show as a count on Dashboard, where the Bills card is,
+  // and transactions waiting to be confirmed as one on Review. A failure here
+  // must never take the whole app down, so it falls back to no badge.
   const userId = await getUserId();
-  const billsDue = userId ? await billsDueCount(userId).catch(() => 0) : 0;
-  const badges: Record<string, number> = billsDue > 0 ? { "/": billsDue } : {};
+  const [billsDue, pending] = userId
+    ? await Promise.all([
+        billsDueCount(userId).catch(() => 0),
+        prisma.transaction
+          .count({ where: { status: "pending_review", account: { userId } } })
+          .catch(() => 0),
+      ])
+    : [0, 0];
+  const badges: Badges = {
+    "/": { count: billsDue, label: billsDue === 1 ? "bill due" : "bills due" },
+    "/review": { count: pending, label: "to review" },
+  };
 
   return (
     <div className="flex min-h-dvh">
       <SidebarNav version={APP_VERSION} badges={badges} />
-      <main className="flex-1 min-w-0 p-4 md:p-8 pb-24 md:pb-8 max-w-5xl">{children}</main>
+      <main className="flex-1 min-w-0 p-4 md:p-8 pb-40 md:pb-8 max-w-5xl">{children}</main>
       <AddTransactionFab />
       <BottomNav version={APP_VERSION} badges={badges} />
     </div>

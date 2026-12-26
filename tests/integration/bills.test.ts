@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
+import { updateBudgetLine } from "@/lib/budget";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
 import { getBills, billsDueCount, isDueDateOf, billFieldChanges } from "@/lib/bills";
 import { isoToDateColumn } from "@/lib/bills-shared";
@@ -139,10 +140,10 @@ describe("bill reminders", () => {
 
   it("counts everything needing attention for the nav badge", async () => {
     const { user } = await setup();
-    // Far enough out that both bills are overdue; today's real date is used by the badge.
-    expect(await billsDueCount(user.id)).toBeGreaterThanOrEqual(0);
-    const bills = await getBills(user.id, "2026-12-11");
-    expect(bills.reduce((n, b) => n + b.due.length, 0)).toBe(2); // Nov electricity, Dec water
+    expect(await billsDueCount(user.id, "2026-11-01")).toBe(0);
+    expect(await billsDueCount(user.id, "2026-11-23")).toBe(1);
+    // Electricity is one bill, however many of its dates are unpaid.
+    expect(await billsDueCount(user.id, "2026-12-28")).toBe(2);
   });
 
   it("only accepts real due dates of the line for Mark paid", async () => {
@@ -180,12 +181,21 @@ describe("bill reminders", () => {
       data: { budgetLineId: line.id, dueDate: isoToDateColumn("2026-11-25") },
     });
     // Same date and frequency: ticks kept.
-    await billFieldChanges(line, { dueDate: isoToDateColumn("2026-11-25"), frequency: "monthly" });
+    await billFieldChanges(prisma, line, { dueDate: isoToDateColumn("2026-11-25"), frequency: "monthly" });
     expect(await prisma.billMark.count({ where: { budgetLineId: line.id } })).toBe(1);
     // New due date: ticks gone.
-    await billFieldChanges(line, { dueDate: isoToDateColumn("2026-11-28") });
+    await billFieldChanges(prisma, line, { dueDate: isoToDateColumn("2026-11-28") });
     expect(await prisma.billMark.count({ where: { budgetLineId: line.id } })).toBe(0);
-    expect(await billFieldChanges(line, { dueDate: null })).toEqual({ dueDate: null, billMatch: null });
+    expect(await billFieldChanges(prisma, line, { dueDate: null })).toEqual({ dueDate: null, billMatch: null });
+  });
+
+  it("keeps the ticks when saving the new schedule fails", async () => {
+    const { user, line } = await setup();
+    const mark = { budgetLineId: line.id, dueDate: isoToDateColumn("2026-11-25") };
+    await prisma.billMark.create({ data: mark });
+    const tooBig = { dueDate: isoToDateColumn("2026-11-28"), amount: 2n ** 64n };
+    await expect(updateBudgetLine(user.id, line.id, tooBig)).rejects.toThrow();
+    expect(await prisma.billMark.count({ where: mark })).toBe(1);
   });
 
   it("caps the listed dates but still counts them all", async () => {
@@ -197,6 +207,8 @@ describe("bill reminders", () => {
     const bill = await electricity(user.id, "2026-11-23");
     expect(bill.due).toHaveLength(24);
     expect(bill.dueCount).toBeGreaterThan(300);
+    // The row on the dashboard is about the oldest, listed or not.
+    expect(bill.nextUnpaid).toBe("2020-01-25");
     expect(bill.due[bill.due.length - 1].date > "2026-11-01").toBe(true);
   });
 });

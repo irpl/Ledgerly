@@ -1,13 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
+  budgetPeriodsFor,
   resolvePeriod,
-  parseMonthLabel,
   monthLabel,
   resolveBudgetPeriod,
   parseBudgetPeriodLabel,
   shiftBudgetPeriod,
   formatBudgetPeriod,
-  normalizeBudgetStartDay,
 } from "@/lib/period";
 
 describe("resolvePeriod", () => {
@@ -40,7 +39,7 @@ describe("resolvePeriod", () => {
 
 describe("month labels", () => {
   it("round-trips label ↔ range", () => {
-    const range = parseMonthLabel("2026-07")!;
+    const range = parseBudgetPeriodLabel("2026-07", 1)!;
     expect(range.start.getFullYear()).toBe(2026);
     expect(range.start.getMonth()).toBe(6);
     expect(range.end.getMonth()).toBe(7);
@@ -48,9 +47,9 @@ describe("month labels", () => {
   });
 
   it("rejects malformed labels", () => {
-    expect(parseMonthLabel("2026-13")).toBeNull();
-    expect(parseMonthLabel("garbage")).toBeNull();
-    expect(parseMonthLabel("2026-7")).toBeNull();
+    expect(parseBudgetPeriodLabel("2026-13", 1)).toBeNull();
+    expect(parseBudgetPeriodLabel("garbage", 1)).toBeNull();
+    expect(parseBudgetPeriodLabel("2026-7", 1)).toBeNull();
   });
 });
 
@@ -62,9 +61,8 @@ describe("budget periods (per-user anchor day)", () => {
 
   it("day 1 behaves exactly like a calendar month", () => {
     const p = parseBudgetPeriodLabel("2026-07", 1)!;
-    const legacy = parseMonthLabel("2026-07")!;
-    expect(p.start.getTime()).toBe(legacy.start.getTime());
-    expect(p.end.getTime()).toBe(legacy.end.getTime());
+    expect(p.start).toEqual(new Date(2026, 6, 1));
+    expect(p.end).toEqual(new Date(2026, 7, 1));
   });
 
   it("anchors the period on the chosen day", () => {
@@ -123,16 +121,27 @@ describe("budget periods (per-user anchor day)", () => {
     expect(formatBudgetPeriod(p)).toBe("25 Dec 2026 – 24 Jan 2027");
   });
 
-  it("clamps out-of-range and junk start days to a usable value", () => {
-    expect(normalizeBudgetStartDay(0)).toBe(1);
-    expect(normalizeBudgetStartDay(99)).toBe(31);
-    expect(normalizeBudgetStartDay(null)).toBe(1);
-    expect(normalizeBudgetStartDay(undefined)).toBe(1);
-    expect(normalizeBudgetStartDay(NaN)).toBe(1);
-  });
-
   it("rejects malformed budget labels", () => {
     expect(parseBudgetPeriodLabel("2026-13", 25)).toBeNull();
     expect(parseBudgetPeriodLabel("garbage", 25)).toBeNull();
+  });
+});
+
+describe("budgetPeriodsFor", () => {
+  const ref = new Date(2026, 1, 10); // 10 Feb, inside the period that began 25 Jan
+
+  it("uses the user's own periods, not calendar months", () => {
+    const current = budgetPeriodsFor("this-month", 25, ref);
+    expect(current.labels).toEqual(["2026-01"]);
+    expect(current.start).toEqual(new Date(2026, 0, 25));
+    expect(current.end).toEqual(new Date(2026, 1, 25));
+    expect(budgetPeriodsFor("last-month", 25, ref).labels).toEqual(["2025-12"]);
+  });
+
+  it("covers every period of the year so far", () => {
+    const year = budgetPeriodsFor("this-year", 1, new Date(2026, 2, 5));
+    expect(year.labels).toEqual(["2026-01", "2026-02", "2026-03"]);
+    expect(year.start).toEqual(new Date(2026, 0, 1));
+    expect(year.end).toEqual(new Date(2026, 3, 1));
   });
 });

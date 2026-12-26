@@ -1,14 +1,16 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { AccountDTO, AccountTypeValue, LoanKindValue } from "@/lib/account-shared";
-import { ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS, LOAN_KINDS, LIABILITY_TYPES } from "@/lib/account-shared";
+import {
+  ACCOUNT_TYPES,
+  ACCOUNT_TYPE_LABELS,
+  LOAN_KINDS,
+  LIABILITY_TYPES,
+} from "@/lib/account-shared";
 import { minorToMajor } from "@/lib/money";
-
-const inputCls =
-  "input";
-const labelCls = "block text-sm font-medium mb-1";
+import { DECIMAL, Field, SaveForm, SelectField, labelOptions } from "@/components/fields";
+import { useForm } from "@/components/use-form";
 
 const LOAN_KIND_LABELS: Record<LoanKindValue, string> = {
   mortgage: "Mortgage",
@@ -18,249 +20,164 @@ const LOAN_KIND_LABELS: Record<LoanKindValue, string> = {
   other: "Other",
 };
 
-function toDateInput(iso: string | null | undefined): string {
-  return iso ? iso.slice(0, 10) : "";
-}
+const isLiabilityType = (type: string) => LIABILITY_TYPES.includes(type as AccountTypeValue);
+
+/** Saved figures as typed text; "" when there is none. */
+const majorText = (minor?: number | null) => (minor == null ? "" : String(minorToMajor(minor)));
+const dateText = (iso?: string | null) => iso?.slice(0, 10) ?? "";
+
+/** A typed amount as a number, or null when left blank. */
+const optional = (text: string) => (text ? parseFloat(text) : null);
 
 export function AccountForm({ account }: { account?: AccountDTO }) {
   const router = useRouter();
-  const isEdit = !!account;
-
-  const [name, setName] = useState(account?.name ?? "");
-  const [type, setType] = useState<AccountTypeValue>(account?.type ?? "checking");
-  const [currency, setCurrency] = useState(account?.currency ?? "JMD");
-  const [icon, setIcon] = useState(account?.icon ?? "");
-  const isLiability = LIABILITY_TYPES.includes(type);
-  const [balanceStr, setBalanceStr] = useState(() => {
-    if (!account) return "";
-    const major = minorToMajor(account.openingBalance);
-    return String(LIABILITY_TYPES.includes(account.type) ? Math.abs(major) : major);
-  });
-  const [creditLimitStr, setCreditLimitStr] = useState(
-    account?.creditLimit != null ? String(minorToMajor(account.creditLimit)) : ""
+  const loan = account?.loanDetails;
+  const form = useForm(
+    "",
+    {
+      name: account?.name ?? "",
+      type: account?.type ?? "checking",
+      currency: account?.currency ?? "JMD",
+      icon: account?.icon ?? "",
+      balance: account
+        ? majorText(isLiabilityType(account.type) ? -account.openingBalance : account.openingBalance)
+        : "",
+      creditLimit: majorText(account?.creditLimit),
+      cardBudget: majorText(account?.monthlyBudget),
+      loanKind: loan?.loanKind ?? "bank",
+      lender: loan?.lender ?? "",
+      principal: majorText(loan?.originalPrincipal),
+      rate: loan ? String(loan.interestRate) : "",
+      term: loan ? String(loan.termMonths) : "",
+      startDate: dateText(loan?.startDate),
+      payment: majorText(loan?.monthlyPayment),
+      budget: majorText(loan?.monthlyBudget),
+      nextPayment: dateText(loan?.nextPaymentDate),
+    },
+    { to: "/accounts" }
   );
-  const [cardBudgetStr, setCardBudgetStr] = useState(
-    account?.monthlyBudget != null ? String(minorToMajor(account.monthlyBudget)) : ""
-  );
+  const { values, set, bind, fail } = form;
+  const { type } = values;
+  const isLiability = isLiabilityType(type);
+  // Once there are transactions, what is owed now is a different figure.
+  const owedLabel = account ? "Opening amount owed" : "Amount owed";
 
-  const ld = account?.loanDetails;
-  const [loanKind, setLoanKind] = useState<LoanKindValue>(ld?.loanKind ?? "bank");
-  const [principalStr, setPrincipalStr] = useState(
-    ld ? String(minorToMajor(ld.originalPrincipal)) : ""
-  );
-  const [rateStr, setRateStr] = useState(ld ? String(ld.interestRate) : "");
-  const [termStr, setTermStr] = useState(ld ? String(ld.termMonths) : "");
-  const [startDate, setStartDate] = useState(toDateInput(ld?.startDate));
-  const [paymentStr, setPaymentStr] = useState(ld ? String(minorToMajor(ld.monthlyPayment)) : "");
-  const [budgetStr, setBudgetStr] = useState(
-    ld?.monthlyBudget != null ? String(minorToMajor(ld.monthlyBudget)) : ""
-  );
-  const [lender, setLender] = useState(ld?.lender ?? "");
-  const [nextPaymentDate, setNextPaymentDate] = useState(toDateInput(ld?.nextPaymentDate));
+  /** An existing account keeps its balance: owing 1,000 becomes a balance of -1,000. */
+  function changeType(next: string) {
+    const flips = account && values.balance && isLiabilityType(next) !== isLiability;
+    set({
+      type: next as AccountTypeValue,
+      ...(flips && { balance: String(-parseFloat(values.balance)) }),
+    });
+  }
 
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  function save() {
+    const balance = parseFloat(values.balance || "0");
+    if (Number.isNaN(balance)) return fail("Balance must be a number.");
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-
-    const rawBalance = parseFloat(balanceStr || "0");
-    if (Number.isNaN(rawBalance)) {
-      setError("Balance must be a number.");
-      return;
-    }
-    // Liabilities: the user enters the amount owed as a positive number;
-    // it is stored negative per the sign convention.
-    const openingBalance = isLiability ? -Math.abs(rawBalance) : rawBalance;
-
-    const payload: Record<string, unknown> = {
-      name,
+    const body: Record<string, unknown> = {
+      name: values.name,
       type,
-      currency,
-      openingBalance,
-      icon: icon || null,
+      currency: values.currency,
+      // Liabilities: what is owed is typed as a positive number and stored negative.
+      // A new one is never in credit, so a minus sign there means owed too.
+      openingBalance: isLiability ? -(account ? balance : Math.abs(balance)) : balance,
+      icon: values.icon || null,
     };
 
     if (type === "credit_card") {
-      const limit = parseFloat(creditLimitStr);
-      if (Number.isNaN(limit) || limit <= 0) {
-        setError("Credit limit must be a positive number.");
-        return;
-      }
-      payload.creditLimit = limit;
-      payload.monthlyBudget = cardBudgetStr ? parseFloat(cardBudgetStr) : null;
+      body.creditLimit = parseFloat(values.creditLimit);
+      if (!((body.creditLimit as number) > 0)) return fail("Credit limit must be a positive number.");
+      body.monthlyBudget = optional(values.cardBudget);
     }
 
     if (type === "loan") {
-      const principal = parseFloat(principalStr);
-      const rate = parseFloat(rateStr || "0");
-      const term = parseInt(termStr, 10);
-      const payment = parseFloat(paymentStr || "0");
-      if (Number.isNaN(principal) || principal < 0) {
-        setError("Original principal must be a number.");
-        return;
-      }
-      if (Number.isNaN(term) || term <= 0) {
-        setError("Term (months) must be a positive whole number.");
-        return;
-      }
-      if (!startDate) {
-        setError("Start date is required for loans.");
-        return;
-      }
-      payload.loanDetails = {
-        loanKind,
-        originalPrincipal: principal,
-        interestRate: Number.isNaN(rate) ? 0 : rate,
-        termMonths: term,
-        startDate,
-        monthlyPayment: Number.isNaN(payment) ? 0 : payment,
-        monthlyBudget: budgetStr ? parseFloat(budgetStr) : null,
-        lender: lender || null,
-        nextPaymentDate: nextPaymentDate || null,
+      const originalPrincipal = parseFloat(values.principal);
+      const termMonths = parseInt(values.term, 10);
+      if (!(originalPrincipal >= 0)) return fail("Original principal must be a number.");
+      if (!(termMonths > 0)) return fail("Term (months) must be a positive whole number.");
+      if (!values.startDate) return fail("Start date is required for loans.");
+      body.loanDetails = {
+        loanKind: values.loanKind,
+        originalPrincipal,
+        interestRate: parseFloat(values.rate) || 0,
+        termMonths,
+        startDate: values.startDate,
+        monthlyPayment: parseFloat(values.payment) || 0,
+        monthlyBudget: optional(values.budget),
+        lender: values.lender || null,
+        nextPaymentDate: values.nextPayment || null,
       };
     }
 
-    setSaving(true);
-    const res = await fetch(isEdit ? `/api/accounts/${account.id}` : "/api/accounts", {
-      method: isEdit ? "PATCH" : "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    setSaving(false);
-
-    if (!res.ok) {
-      const data = await res.json().catch(() => null);
-      setError(data?.error ?? "Something went wrong.");
-      return;
-    }
-    router.push("/accounts");
-    router.refresh();
+    return form.save("/api/accounts", account?.id, body);
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 max-w-lg">
-      <div>
-        <label htmlFor="name" className={labelCls}>
-          Name
-        </label>
-        <input
-          id="name"
-          required
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className={inputCls}
-          placeholder="e.g. NCB, Cash, JMMB USD"
+    <SaveForm
+      form={form}
+      save={save}
+      label={account ? "Save changes" : "Create account"}
+      onCancel={() => router.back()}
+      button="px-5"
+      className="space-y-4 max-w-lg"
+    >
+      <Field label="Name" required placeholder="e.g. NCB, Cash, JMMB USD" {...bind("name")} />
+
+      <div className="grid grid-cols-2 gap-4">
+        <SelectField
+          label="Type"
+          list={labelOptions(ACCOUNT_TYPES, ACCOUNT_TYPE_LABELS)}
+          {...bind("type")}
+          onChange={(e) => changeType(e.target.value)}
         />
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="type" className={labelCls}>
-            Type
-          </label>
-          <select
-            id="type"
-            value={type}
-            onChange={(e) => setType(e.target.value as AccountTypeValue)}
-            className={inputCls}
-          >
-            {ACCOUNT_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {ACCOUNT_TYPE_LABELS[t]}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="currency" className={labelCls}>
-            Currency
-          </label>
-          <input
-            id="currency"
-            required
-            maxLength={3}
-            list="currency-options"
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-            className={inputCls}
-          />
-          <datalist id="currency-options">
-            <option value="JMD" />
-            <option value="USD" />
-          </datalist>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="balance" className={labelCls}>
-            {isLiability ? "Amount owed" : "Opening balance"}
-          </label>
-          <input
-            id="balance"
-            type="number"
-            step="0.01"
-            inputMode="decimal"
-            value={balanceStr}
-            onChange={(e) => setBalanceStr(e.target.value)}
-            className={inputCls}
-            placeholder="0.00"
-          />
-          {isLiability && (
-            <p className="text-xs text-muted mt-1">
-              Enter what you owe as a positive number — it is stored as a negative balance.
-            </p>
-          )}
-        </div>
-        <div>
-          <label htmlFor="icon" className={labelCls}>
-            Icon (emoji, optional)
-          </label>
-          <input
-            id="icon"
-            value={icon}
-            onChange={(e) => setIcon(e.target.value)}
-            className={inputCls}
-            placeholder="🏦"
-          />
-        </div>
+        <Field
+          label="Currency"
+          required
+          maxLength={3}
+          list="currency-options"
+          {...bind("currency")}
+          onChange={(e) => set({ currency: e.target.value.toUpperCase() })}
+          hint={
+            <datalist id="currency-options">
+              <option value="JMD" />
+              <option value="USD" />
+            </datalist>
+          }
+        />
+        <Field
+          label={isLiability ? owedLabel : "Opening balance"}
+          placeholder="0.00"
+          {...DECIMAL}
+          {...bind("balance")}
+          hint={
+            isLiability && (
+              <p className="text-xs text-muted mt-1">
+                Enter what you owe as a positive number — it is stored as a negative balance.
+              </p>
+            )
+          }
+        />
+        <Field label="Icon (emoji, optional)" placeholder="🏦" {...bind("icon")} />
       </div>
 
       {type === "credit_card" && (
         <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="creditLimit" className={labelCls}>
-              Credit limit
-            </label>
-            <input
-              id="creditLimit"
-              type="number"
-              step="0.01"
-              inputMode="decimal"
-              required
-              value={creditLimitStr}
-              onChange={(e) => setCreditLimitStr(e.target.value)}
-              className={inputCls}
-              placeholder="500000.00"
-            />
-          </div>
-          <div>
-            <label htmlFor="cardBudget" className={labelCls}>
-              Monthly budget (optional)
-            </label>
-            <input
-              id="cardBudget"
-              type="number"
-              step="0.01"
-              inputMode="decimal"
-              value={cardBudgetStr}
-              onChange={(e) => setCardBudgetStr(e.target.value)}
-              className={inputCls}
-              placeholder="30000.00"
-            />
-          </div>
+          <Field
+            label="Credit limit"
+            required
+            min="0.01"
+            placeholder="500000.00"
+            {...DECIMAL}
+            {...bind("creditLimit")}
+          />
+          <Field
+            label="Monthly budget (optional)"
+            min="0"
+            placeholder="30000.00"
+            {...DECIMAL}
+            {...bind("cardBudget")}
+          />
         </div>
       )}
 
@@ -268,153 +185,42 @@ export function AccountForm({ account }: { account?: AccountDTO }) {
         <fieldset className="card space-y-4">
           <legend className="text-sm font-semibold px-1">Loan details</legend>
           <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="loanKind" className={labelCls}>
-                Kind
-              </label>
-              <select
-                id="loanKind"
-                value={loanKind}
-                onChange={(e) => setLoanKind(e.target.value as LoanKindValue)}
-                className={inputCls}
-              >
-                {LOAN_KINDS.map((k) => (
-                  <option key={k} value={k}>
-                    {LOAN_KIND_LABELS[k]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="lender" className={labelCls}>
-                Lender (optional)
-              </label>
-              <input
-                id="lender"
-                value={lender}
-                onChange={(e) => setLender(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label htmlFor="principal" className={labelCls}>
-                Original principal
-              </label>
-              <input
-                id="principal"
-                type="number"
-                step="0.01"
-                inputMode="decimal"
-                required
-                value={principalStr}
-                onChange={(e) => setPrincipalStr(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label htmlFor="rate" className={labelCls}>
-                Interest rate %
-              </label>
-              <input
-                id="rate"
-                type="number"
-                step="0.001"
-                inputMode="decimal"
-                value={rateStr}
-                onChange={(e) => setRateStr(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label htmlFor="term" className={labelCls}>
-                Term (months)
-              </label>
-              <input
-                id="term"
-                type="number"
-                step="1"
-                inputMode="numeric"
-                required
-                value={termStr}
-                onChange={(e) => setTermStr(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label htmlFor="startDate" className={labelCls}>
-                Start date
-              </label>
-              <input
-                id="startDate"
-                type="date"
-                required
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label htmlFor="payment" className={labelCls}>
-                Monthly payment
-              </label>
-              <input
-                id="payment"
-                type="number"
-                step="0.01"
-                inputMode="decimal"
-                value={paymentStr}
-                onChange={(e) => setPaymentStr(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label htmlFor="budget" className={labelCls}>
-                Monthly budget (optional)
-              </label>
-              <input
-                id="budget"
-                type="number"
-                step="0.01"
-                inputMode="decimal"
-                value={budgetStr}
-                onChange={(e) => setBudgetStr(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label htmlFor="nextPayment" className={labelCls}>
-                Next payment date (optional)
-              </label>
-              <input
-                id="nextPayment"
-                type="date"
-                value={nextPaymentDate}
-                onChange={(e) => setNextPaymentDate(e.target.value)}
-                className={inputCls}
-              />
-            </div>
+            <SelectField
+              label="Kind"
+              list={labelOptions(LOAN_KINDS, LOAN_KIND_LABELS)}
+              {...bind("loanKind")}
+            />
+            <Field label="Lender (optional)" {...bind("lender")} />
+            <Field label="Original principal" required min="0" {...DECIMAL} {...bind("principal")} />
+            <Field
+              label="Interest rate %"
+              min="0"
+              max="100"
+              {...DECIMAL}
+              step="0.001"
+              {...bind("rate")}
+            />
+            <Field
+              label="Term (months)"
+              type="number"
+              min="1"
+              max="1200"
+              step="1"
+              inputMode="numeric"
+              required
+              {...bind("term")}
+            />
+            <Field label="Start date" type="date" required {...bind("startDate")} />
+            <Field label="Monthly payment" min="0" {...DECIMAL} {...bind("payment")} />
+            <Field label="Monthly budget (optional)" min="0" {...DECIMAL} {...bind("budget")} />
+            <Field
+              label="Next payment date (optional)"
+              type="date"
+              {...bind("nextPayment")}
+            />
           </div>
         </fieldset>
       )}
-
-      {error && <p className="text-sm text-negative">{error}</p>}
-
-      <div className="flex gap-3">
-        <button
-          type="submit"
-          disabled={saving}
-          className="btn-primary px-5"
-        >
-          {saving ? "Saving…" : isEdit ? "Save changes" : "Create account"}
-        </button>
-        <button
-          type="button"
-          onClick={() => router.back()}
-          className="btn-ghost px-5"
-        >
-          Cancel
-        </button>
-      </div>
-    </form>
+    </SaveForm>
   );
 }

@@ -1,70 +1,54 @@
 "use client";
 
-import { useState, Suspense } from "react";
-import { signIn } from "next-auth/react";
+import { Suspense } from "react";
+import { getCsrfToken, signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { safeCallbackUrl } from "@/lib/callback-url";
+import { UNREACHABLE } from "@/lib/send";
+import { Field, SaveForm } from "@/components/fields";
+import { useForm } from "@/components/use-form";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const form = useForm("", { email: "", password: "" }, { refresh: false });
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setLoading(true);
-    const res = await signIn("credentials", {
-      email,
-      password,
-      redirect: false,
+  async function logIn() {
+    const signedIn = await form.attempt(async () => {
+      // Without a connection signIn would leave the page for an error page.
+      if (!(await getCsrfToken())) return { data: null, error: UNREACHABLE };
+      const res = await signIn("credentials", { ...form.values, redirect: false });
+      if (!res) return { data: null, error: UNREACHABLE };
+      if (!res.error) return { data: true, error: null };
+      const error =
+        res.code === "too_many_attempts"
+          ? "Too many attempts. Wait 15 minutes, then try again."
+          : "Invalid email or password.";
+      return { data: null, error };
     });
-    setLoading(false);
-    if (res?.error) {
-      setError("Invalid email or password.");
-      return;
-    }
-    router.push(searchParams.get("callbackUrl") ?? "/");
+    if (!signedIn) return;
+    router.push(safeCallbackUrl(searchParams.get("callbackUrl"), window.location.origin));
     router.refresh();
   }
 
   return (
-    <form onSubmit={handleSubmit} className="card w-full max-w-sm space-y-4 p-6!">
-      <div>
-        <label htmlFor="email" className="label">
-          Email
-        </label>
-        <input
-          id="email"
-          type="email"
-          required
-          autoComplete="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className="input"
-        />
-      </div>
-      <div>
-        <label htmlFor="password" className="label">
-          Password
-        </label>
-        <input
-          id="password"
-          type="password"
-          required
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className="input"
-        />
-      </div>
-      {error && <p className="text-sm text-negative">{error}</p>}
-      <button type="submit" disabled={loading} className="btn-primary w-full py-2.5">
-        {loading ? "Signing in…" : "Sign in"}
-      </button>
-    </form>
+    <SaveForm
+      form={form}
+      save={logIn}
+      label="Sign in"
+      busyLabel="Signing in…"
+      button="w-full py-2.5"
+      className="card w-full max-w-sm space-y-4 p-6!"
+    >
+      <Field label="Email" type="email" required autoComplete="email" {...form.bind("email")} />
+      <Field
+        label="Password"
+        type="password"
+        required
+        autoComplete="current-password"
+        {...form.bind("password")}
+      />
+    </SaveForm>
   );
 }
 
@@ -78,4 +62,3 @@ export default function LoginPage() {
     </main>
   );
 }
-

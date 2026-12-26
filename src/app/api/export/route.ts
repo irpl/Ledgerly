@@ -1,135 +1,103 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getUserId } from "@/lib/current-user";
-import { prisma } from "@/lib/prisma";
-import { minorToMajor } from "@/lib/money";
+import { userRoute } from "@/lib/api";
+import { csvEscape } from "@/lib/csv";
+import { localDate } from "@/lib/dates";
 import { PARSER_RULE_ORDER } from "@/lib/email-parser";
+import { AppError } from "@/lib/errors";
+import { minorToMajor } from "@/lib/money";
+import { prisma } from "@/lib/prisma";
 
-function csvEscape(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  const s = String(value);
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+/** Every BigInt in the database is money in minor units. */
+function cell(value: unknown): string {
+  if (typeof value === "bigint") return minorToMajor(value).toFixed(2);
+  return csvEscape(value instanceof Date ? value.toISOString() : value);
 }
 
-function toCsv(headers: string[], rows: unknown[][]): string {
-  const lines = [headers.join(",")];
-  for (const row of rows) lines.push(row.map(csvEscape).join(","));
-  return lines.join("\r\n") + "\r\n";
+/** Rows → CSV with these columns, named after the rows' fields. */
+function toCsv<T>(rows: T[], columns: (keyof T & string)[]): string {
+  const lines = rows.map((row) => columns.map((column) => cell(row[column])).join(","));
+  return [columns.join(","), ...lines, ""].join("\r\n");
 }
 
-function money(minor: bigint | null): string {
-  return minor === null ? "" : minorToMajor(Number(minor)).toFixed(2);
-}
-
-const EXPORTERS: Record<
-  string,
-  (userId: string) => Promise<{ headers: string[]; rows: unknown[][] }>
-> = {
-  accounts: async (userId) => {
-    const items = await prisma.account.findMany({
-      where: { userId },
-      include: { loanDetails: true },
-      orderBy: { createdAt: "asc" },
-    });
-    return {
-      headers: [
-        "id", "name", "type", "currency", "openingBalance", "currentBalance",
-        "creditLimit", "monthlyBudget", "archived", "createdAt",
-      ],
-      rows: items.map((a) => [
-        a.id, a.name, a.type, a.currency, money(a.openingBalance), money(a.currentBalance),
-        money(a.creditLimit), money(a.monthlyBudget), a.archived, a.createdAt.toISOString(),
-      ]),
-    };
-  },
+const EXPORTERS: Record<string, (userId: string) => Promise<string>> = {
+  accounts: async (userId) =>
+    toCsv(await prisma.account.findMany({ where: { userId }, orderBy: { createdAt: "asc" } }), [
+      "id", "name", "type", "currency", "openingBalance", "currentBalance",
+      "creditLimit", "monthlyBudget", "archived", "createdAt",
+    ]),
   loans: async (userId) => {
-    const items = await prisma.loanDetails.findMany({
+    const loans = await prisma.loanDetails.findMany({
       where: { account: { userId } },
       include: { account: true },
     });
-    return {
-      headers: [
-        "accountId", "accountName", "loanKind", "originalPrincipal", "interestRate",
-        "termMonths", "startDate", "monthlyPayment", "monthlyBudget", "lender", "nextPaymentDate",
-      ],
-      rows: items.map((l) => [
-        l.accountId, l.account.name, l.loanKind, money(l.originalPrincipal),
-        l.interestRate.toString(), l.termMonths, l.startDate.toISOString().slice(0, 10),
-        money(l.monthlyPayment), money(l.monthlyBudget), l.lender,
-        l.nextPaymentDate?.toISOString().slice(0, 10) ?? "",
-      ]),
-    };
+    const rows = loans.map((loan) => ({
+      ...loan,
+      accountName: loan.account.name,
+      startDate: loan.startDate.toISOString().slice(0, 10),
+      nextPaymentDate: loan.nextPaymentDate?.toISOString().slice(0, 10),
+    }));
+    return toCsv(rows, [
+      "accountId", "accountName", "loanKind", "originalPrincipal", "interestRate",
+      "termMonths", "startDate", "monthlyPayment", "monthlyBudget", "lender", "nextPaymentDate",
+    ]);
   },
   transactions: async (userId) => {
-    const items = await prisma.transaction.findMany({
+    const transactions = await prisma.transaction.findMany({
       where: { account: { userId } },
       include: { account: true, category: true, vendor: true },
       orderBy: { occurredAt: "asc" },
     });
-    return {
-      headers: [
-        "id", "occurredAt", "account", "currency", "amount", "category", "vendor",
-        "description", "notes", "source", "status", "transferGroupId",
-      ],
-      rows: items.map((t) => [
-        t.id, t.occurredAt.toISOString(), t.account.name, t.account.currency,
-        money(t.amount), t.category?.name, t.vendor?.name, t.description, t.notes,
-        t.source, t.status, t.transferGroupId,
-      ]),
-    };
+    const rows = transactions.map((t) => ({
+      ...t,
+      account: t.account.name,
+      currency: t.account.currency,
+      category: t.category?.name,
+      vendor: t.vendor?.name,
+    }));
+    return toCsv(rows, [
+      "id", "occurredAt", "account", "currency", "amount", "category", "vendor",
+      "description", "notes", "source", "status", "transferGroupId",
+    ]);
   },
-  categories: async (userId) => {
-    const items = await prisma.category.findMany({
-      where: { userId },
-      orderBy: [{ kind: "asc" }, { name: "asc" }],
-    });
-    return {
-      headers: ["id", "name", "kind", "parentId", "color", "icon", "isDefault"],
-      rows: items.map((c) => [c.id, c.name, c.kind, c.parentId, c.color, c.icon, c.isDefault]),
-    };
-  },
+  categories: async (userId) =>
+    toCsv(
+      await prisma.category.findMany({
+        where: { userId },
+        orderBy: [{ kind: "asc" }, { name: "asc" }],
+      }),
+      ["id", "name", "kind", "parentId", "color", "icon", "isDefault"]
+    ),
   vendors: async (userId) => {
-    const items = await prisma.vendor.findMany({
+    const vendors = await prisma.vendor.findMany({
       where: { userId },
       include: { defaultCategory: true },
       orderBy: { name: "asc" },
     });
-    return {
-      headers: ["id", "name", "defaultCategory", "usageCount", "lastUsedAt"],
-      rows: items.map((v) => [
-        v.id, v.name, v.defaultCategory?.name, v.usageCount, v.lastUsedAt?.toISOString(),
-      ]),
-    };
+    const rows = vendors.map((v) => ({ ...v, defaultCategory: v.defaultCategory?.name }));
+    return toCsv(rows, ["id", "name", "defaultCategory", "usageCount", "lastUsedAt"]);
   },
   "budget-lines": async (userId) => {
-    const items = await prisma.budgetLine.findMany({
+    const lines = await prisma.budgetLine.findMany({
       where: { userId },
       include: { category: true, fundingAccount: true },
       orderBy: { name: "asc" },
     });
-    return {
-      headers: [
-        "id", "name", "category", "amount", "frequency", "paymentMethod",
-        "fundingAccount", "currency", "normalizedMonthly", "active",
-      ],
-      rows: items.map((l) => [
-        l.id, l.name, l.category.name, money(l.amount), l.frequency, l.paymentMethod,
-        l.fundingAccount.name, l.fundingAccount.currency, money(l.normalizedMonthly), l.active,
-      ]),
-    };
+    const rows = lines.map((line) => ({
+      ...line,
+      category: line.category.name,
+      fundingAccount: line.fundingAccount.name,
+      currency: line.fundingAccount.currency,
+    }));
+    return toCsv(rows, [
+      "id", "name", "category", "amount", "frequency", "paymentMethod",
+      "fundingAccount", "currency", "normalizedMonthly", "active",
+    ]);
   },
-  "income-plan": async (userId) => {
-    const items = await prisma.incomePlan.findMany({
-      where: { userId },
-      orderBy: { label: "asc" },
-    });
-    return {
-      headers: ["id", "label", "monthlyAmount"],
-      rows: items.map((i) => [i.id, i.label, money(i.monthlyAmount)]),
-    };
-  },
+  "income-plan": async (userId) =>
+    toCsv(await prisma.incomePlan.findMany({ where: { userId }, orderBy: { label: "asc" } }), [
+      "id", "label", "monthlyAmount",
+    ]),
   "budget-actuals": async (userId) => {
-    const items = await prisma.budgetPeriodActual.findMany({
+    const actuals = await prisma.budgetPeriodActual.findMany({
       where: {
         category: { userId },
         OR: [{ budgeted: { gt: 0n } }, { spent: { gt: 0n } }],
@@ -137,57 +105,36 @@ const EXPORTERS: Record<
       include: { category: true },
       orderBy: [{ periodLabel: "asc" }, { categoryId: "asc" }],
     });
-    return {
-      headers: ["periodLabel", "category", "budgeted", "spent"],
-      rows: items.map((b) => [b.periodLabel, b.category.name, money(b.budgeted), money(b.spent)]),
-    };
+    const rows = actuals.map((actual) => ({ ...actual, category: actual.category.name }));
+    return toCsv(rows, ["periodLabel", "category", "budgeted", "spent"]);
   },
   "parser-rules": async (userId) => {
-    const items = await prisma.parserRule.findMany({
+    const rules = await prisma.parserRule.findMany({
       where: { userId },
       include: { account: true },
       orderBy: PARSER_RULE_ORDER,
     });
-    return {
-      headers: ["id", "name", "priority", "senderMatch", "subjectPattern", "bodyPattern", "account", "defaultDirection"],
-      rows: items.map((r) => [
-        r.id, r.name, r.priority, r.senderMatch, r.subjectPattern, r.bodyPattern, r.account.name, r.defaultDirection,
-      ]),
-    };
+    const rows = rules.map((rule) => ({ ...rule, account: rule.account.name }));
+    return toCsv(rows, [
+      "id", "name", "priority", "senderMatch", "subjectPattern", "bodyPattern",
+      "account", "defaultDirection",
+    ]);
   },
-  "raw-emails": async (userId) => {
-    const items = await prisma.rawEmail.findMany({
-      where: { userId },
-      orderBy: { receivedAt: "asc" },
-    });
-    return {
-      headers: ["id", "fromAddress", "subject", "receivedAt", "parseStatus", "createdTransactionId", "body"],
-      rows: items.map((e) => [
-        e.id, e.fromAddress, e.subject, e.receivedAt.toISOString(), e.parseStatus,
-        e.createdTransactionId, e.body,
-      ]),
-    };
-  },
+  "raw-emails": async (userId) =>
+    toCsv(await prisma.rawEmail.findMany({ where: { userId }, orderBy: { receivedAt: "asc" } }), [
+      "id", "fromAddress", "subject", "receivedAt", "parseStatus", "createdTransactionId", "body",
+    ]),
 };
 
-export async function GET(req: NextRequest) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
+export const GET = userRoute(async ({ userId, req }) => {
   const entity = req.nextUrl.searchParams.get("entity") ?? "";
-  const exporter = EXPORTERS[entity];
-  if (!exporter) {
-    return NextResponse.json(
-      { error: `Unknown entity. One of: ${Object.keys(EXPORTERS).join(", ")}` },
-      { status: 400 }
-    );
+  if (!Object.hasOwn(EXPORTERS, entity)) {
+    throw new AppError(`Unknown entity. One of: ${Object.keys(EXPORTERS).join(", ")}`);
   }
-  const { headers, rows } = await exporter(userId);
-  const stamp = new Date().toISOString().slice(0, 10);
-  return new NextResponse(toCsv(headers, rows), {
+  return new Response(await EXPORTERS[entity](userId), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="${entity}-${stamp}.csv"`,
+      "Content-Disposition": `attachment; filename="${entity}-${localDate()}.csv"`,
     },
   });
-}
+});

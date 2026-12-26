@@ -1,0 +1,35 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it, vi } from "vitest";
+import { BillsCard } from "@/components/bills-card";
+import { BudgetLineForm } from "@/components/budget-line-form";
+import type { AccountDTO } from "@/lib/account-shared";
+import type { BillDTO } from "@/lib/bills-shared";
+import type { BudgetLineDTO } from "@/lib/budget-shared";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({}) }));
+
+it("the Bills card is about the oldest unpaid date, listed or not", () => {
+  const bill = {
+    budgetLineId: "b", name: "JPS", amount: 100, currency: "JMD", frequency: "weekly", billMatch: null,
+    nextUnpaid: "2020-01-25", due: [{ date: "2026-11-14", overdue: true }], dueCount: 300, lastPaid: null,
+  } satisfies BillDTO;
+  const html = renderToStaticMarkup(createElement(BillsCard, { bills: [bill], today: "2026-11-23" }));
+  expect(html).toMatch(/Overdue since [^<]*2020/);
+  expect(html).toContain("299 more unpaid");
+});
+
+it("the budget line form offers an archived account only where the line uses it", () => {
+  const account = (id: string, type: string, archived: boolean) =>
+    ({ id, name: id, type, archived, currency: "JMD" }) as AccountDTO;
+  const html = renderToStaticMarkup(
+    createElement(BudgetLineForm, {
+      line: { amount: 100, fundingAccountId: "open", loanAccountId: "oldloan" } as BudgetLineDTO,
+      categories: [],
+      accounts: [account("open", "checking", false), account("oldloan", "loan", true), account("oldbank", "checking", true)],
+      onClose: () => {},
+    })
+  );
+  expect(html.match(/value="oldloan"/g)).toHaveLength(1);
+  expect(html).not.toContain('value="oldbank"');
+});

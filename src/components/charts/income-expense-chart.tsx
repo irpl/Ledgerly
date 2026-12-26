@@ -10,29 +10,14 @@ import {
   Legend,
   ResponsiveContainer,
 } from "recharts";
-import {
-  INCOME_COLOR,
-  EXPENSE_COLOR,
-  GRID_COLOR,
-  AXIS_TEXT_COLOR,
-  TOOLTIP_BG,
-} from "@/lib/chart-colors";
+import { CHART, GRID, X_AXIS, Y_AXIS, tooltip } from "@/components/charts/shared";
+import { INCOME_COLOR, EXPENSE_COLOR, AXIS_TEXT_COLOR } from "@/lib/chart-colors";
 import { minorToMajor } from "@/lib/money";
 import type { MonthlyIncomeExpense } from "@/lib/analytics";
 
-function compactMoney(value: number): string {
-  return new Intl.NumberFormat("en-JM", { notation: "compact", maximumFractionDigits: 1 }).format(
-    value
-  );
-}
+const BAR = { radius: [4, 4, 0, 0] as [number, number, number, number], maxBarSize: 22 };
 
-export function IncomeExpenseChart({
-  data,
-  currency,
-}: {
-  data: MonthlyIncomeExpense[];
-  currency: string;
-}) {
+export function IncomeExpenseChart({ data, currency }: { data: MonthlyIncomeExpense[]; currency: string }) {
   const chartData = data.map((d) => ({
     month: d.month.slice(2), // "26-07"
     Income: minorToMajor(d.income),
@@ -40,47 +25,27 @@ export function IncomeExpenseChart({
   }));
 
   return (
-    <div className="h-64" role="img" aria-label={`Income vs expenses per month (${currency})`}>
+    <div className="h-64">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={chartData} barGap={2} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
-          <CartesianGrid stroke={GRID_COLOR} vertical={false} />
-          <XAxis
-            dataKey="month"
-            tick={{ fill: AXIS_TEXT_COLOR, fontSize: 11 }}
-            axisLine={{ stroke: GRID_COLOR }}
-            tickLine={false}
-          />
-          <YAxis
-            tick={{ fill: AXIS_TEXT_COLOR, fontSize: 11 }}
-            tickFormatter={compactMoney}
-            axisLine={false}
-            tickLine={false}
-            width={52}
-          />
-          <Tooltip
-            cursor={{ fill: "rgba(255,255,255,0.04)" }}
-            contentStyle={{
-              background: TOOLTIP_BG,
-              border: `1px solid ${GRID_COLOR}`,
-              borderRadius: 8,
-              color: "#f1f5f9",
-              fontSize: 12,
-            }}
-            formatter={(value) =>
-              new Intl.NumberFormat("en-JM", {
-                style: "currency",
-                currency,
-                currencyDisplay: "narrowSymbol",
-              }).format(Number(value ?? 0))
-            }
-          />
+        <BarChart
+          data={chartData}
+          barGap={2}
+          aria-label={`Income vs expenses per month (${currency})`}
+          {...CHART}
+        >
+          <CartesianGrid {...GRID} />
+          <XAxis dataKey="month" {...X_AXIS} />
+          <YAxis width={52} {...Y_AXIS} />
+          <Tooltip cursor={{ fill: "rgba(255,255,255,0.04)" }} {...tooltip(currency)} />
           <Legend
-            wrapperStyle={{ fontSize: 12, color: AXIS_TEXT_COLOR }}
+            wrapperStyle={{ fontSize: 12 }}
+            // Not in the bar's own colour, which is too dark to read as text.
+            formatter={(name) => <span style={{ color: AXIS_TEXT_COLOR }}>{name}</span>}
             iconType="circle"
             iconSize={8}
           />
-          <Bar dataKey="Income" fill={INCOME_COLOR} radius={[4, 4, 0, 0]} maxBarSize={22} />
-          <Bar dataKey="Expenses" fill={EXPENSE_COLOR} radius={[4, 4, 0, 0]} maxBarSize={22} />
+          <Bar dataKey="Income" fill={INCOME_COLOR} {...BAR} />
+          <Bar dataKey="Expenses" fill={EXPENSE_COLOR} {...BAR} />
         </BarChart>
       </ResponsiveContainer>
     </div>

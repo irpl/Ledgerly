@@ -7,8 +7,9 @@
 // rollup (which already skips transfers) leaves it out and nothing is counted
 // twice, while the Liabilities view counts it as a payment received.
 import { randomUUID } from "node:crypto";
+import type { Prisma } from "@/generated/prisma/client";
+import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
-import { recomputeBalance } from "@/lib/accounts";
 
 /** Start of today in server-local time (the image sets TZ=America/Jamaica). */
 export function startOfToday(): Date {
@@ -18,72 +19,61 @@ export function startOfToday(): Date {
 }
 
 /**
- * Create, update or remove the loan payment mirrored from one transaction so
- * it matches the transaction as it stands now. Safe to call after any write.
+ * Create, update or remove the loan payments mirrored from one user's matching
+ * transactions, so each agrees with its source as it stands now. Safe to call
+ * after any write. Returns the loan accounts whose balance the caller must then
+ * recompute.
  */
-export async function syncLoanPayment(sourceId: string): Promise<void> {
-  const source = await prisma.transaction.findUnique({
-    where: { id: sourceId },
+export async function syncLoanPayments(
+  tx: Prisma.TransactionClient,
+  where: Prisma.TransactionWhereInput
+): Promise<string[]> {
+  const sources = await tx.transaction.findMany({
+    // Mirrors and transfer legs never spawn payments of their own.
+    where: { ...where, loanSourceId: null, transferGroupId: null },
     include: { account: true, loanPayment: true },
   });
-  // Mirrors and transfer legs never spawn payments of their own.
-  if (!source || source.loanSourceId || source.transferGroupId) return;
-  const existing = source.loanPayment;
+  if (sources.length === 0) return [];
+  const lines = await tx.budgetLine.findMany({
+    where: { userId: sources[0].account.userId, loanAccountId: { not: null } },
+    include: { loanAccount: true },
+  });
 
-  const line =
-    source.categoryId && source.status === "confirmed" && source.amount < 0n
-      ? await prisma.budgetLine.findFirst({
-          where: {
-            userId: source.account.userId,
-            categoryId: source.categoryId,
-            loanAccountId: { not: null },
-          },
-          include: { loanAccount: true },
-        })
-      : null;
-  const loan = line?.loanAccount ?? null;
-  const qualifies =
-    line !== null &&
-    loan !== null &&
-    loan.id !== source.accountId &&
-    loan.currency === source.account.currency &&
-    (line.loanLinkedFrom === null || source.occurredAt >= line.loanLinkedFrom) &&
-    // A paused line makes no new payments but keeps the ones it already made;
-    // resuming it re-syncs the category, so spending from the pause then counts.
-    (line.active || existing !== null);
-
-  if (qualifies) {
-    const data = {
-      accountId: loan.id,
-      amount: -source.amount,
-      occurredAt: source.occurredAt,
-      description: `Payment: ${line.name}`,
-      status: "confirmed" as const,
-    };
-    if (existing) {
-      await prisma.transaction.update({ where: { id: existing.id }, data });
-    } else {
-      await prisma.transaction.create({
-        data: { ...data, source: "manual", loanSourceId: source.id, transferGroupId: randomUUID() },
+  const touched: string[] = [];
+  for (const source of sources) {
+    const existing = source.loanPayment;
+    const line = lines.find((l) => l.categoryId === source.categoryId);
+    const loan = line?.loanAccount;
+    if (existing) touched.push(existing.accountId);
+    if (
+      line &&
+      loan?.type === "loan" &&
+      source.status === "confirmed" &&
+      source.amount < 0n &&
+      loan.id !== source.accountId &&
+      loan.currency === source.account.currency &&
+      (line.loanLinkedFrom === null || source.occurredAt >= line.loanLinkedFrom) &&
+      // A paused line makes no new payments but keeps the ones it already made;
+      // resuming it re-syncs the category, so spending from the pause then counts.
+      (line.active || existing)
+    ) {
+      const data = {
+        accountId: loan.id,
+        amount: -source.amount,
+        occurredAt: source.occurredAt,
+        description: `Payment: ${line.name}`,
+      };
+      await tx.transaction.upsert({
+        where: { loanSourceId: source.id },
+        update: data,
+        create: { ...data, loanSourceId: source.id, transferGroupId: randomUUID() },
       });
+      touched.push(loan.id);
+    } else if (existing) {
+      await tx.transaction.delete({ where: { id: existing.id } });
     }
-    await recomputeBalance(loan.id);
-    if (existing && existing.accountId !== loan.id) await recomputeBalance(existing.accountId);
-  } else if (existing) {
-    await prisma.transaction.delete({ where: { id: existing.id } });
-    await recomputeBalance(existing.accountId);
   }
-}
-
-/**
- * Remove a transaction's mirrored loan payment before the transaction itself is
- * deleted. The foreign key would cascade anyway; this also refreshes the loan balance.
- */
-export async function removeLoanPayment(sourceId: string): Promise<void> {
-  const mirror = await prisma.transaction.findUnique({ where: { loanSourceId: sourceId } });
-  if (!mirror) return;
-  await prisma.transaction.delete({ where: { id: mirror.id } });
-  await recomputeBalance(mirror.accountId);
+  return touched;
 }
 
 /**
@@ -102,60 +92,34 @@ export function nextLoanLinkedFrom(
   return sameLoan ? prev.loanLinkedFrom : startOfToday();
 }
 
-/** Re-sync every transaction in these categories, after a budget line's link changed. */
-export async function resyncLoanCategories(
-  userId: string,
-  categoryIds: (string | null | undefined)[]
-): Promise<void> {
-  const ids = [...new Set(categoryIds.filter((id): id is string => !!id))];
-  if (ids.length === 0) return;
-  const sources = await prisma.transaction.findMany({
-    where: {
-      account: { userId },
-      categoryId: { in: ids },
-      loanSourceId: null,
-      transferGroupId: null,
-    },
-    select: { id: true },
-  });
-  for (const { id } of sources) await syncLoanPayment(id);
-
-  // Mirrors whose line was unlinked or recategorised no longer have a matching source above.
-  const orphans = await prisma.transaction.findMany({
-    where: { account: { userId }, loanSource: { categoryId: { in: ids } } },
-    select: { loanSourceId: true },
-  });
-  for (const { loanSourceId } of orphans) {
-    if (loanSourceId) await syncLoanPayment(loanSourceId);
-  }
-}
-
 /**
  * Check the rule that keeps "which line did this transaction mean" unambiguous:
  * a loan-linked budget line must be the only line using its category.
- * Returns an error message, or null when the line is fine.
  */
-export async function loanLinkConflict(
+export async function checkLoanLink(
   userId: string,
-  line: { id?: string; categoryId: string; loanAccountId: string | null }
-): Promise<string | null> {
+  line: { id?: string; categoryId: string; loanAccountId: string | null },
+  db: Prisma.TransactionClient = prisma
+): Promise<void> {
   if (line.loanAccountId) {
-    const loan = await prisma.account.findFirst({
+    const loan = await db.account.findFirst({
       where: { id: line.loanAccountId, userId, type: "loan" },
     });
-    if (!loan) return "Pick one of your loan accounts.";
+    if (!loan) throw new AppError("Pick one of your loan accounts.");
   }
-  const others = await prisma.budgetLine.findMany({
+  const other = await db.budgetLine.findFirst({
     where: {
       userId,
       categoryId: line.categoryId,
-      ...(line.id ? { id: { not: line.id } } : {}),
+      id: { not: line.id },
       ...(line.loanAccountId ? {} : { loanAccountId: { not: null } }),
     },
     select: { name: true },
   });
-  if (others.length === 0) return null;
-  return line.loanAccountId
-    ? `"${others[0].name}" already uses this category. A line that pays down a loan needs a category of its own.`
-    : `This category belongs to "${others[0].name}", which pays down a loan. Pick another category.`;
+  if (!other) return;
+  throw new AppError(
+    line.loanAccountId
+      ? `"${other.name}" already uses this category. A line that pays down a loan needs a category of its own.`
+      : `This category belongs to "${other.name}", which pays down a loan. Pick another category.`
+  );
 }

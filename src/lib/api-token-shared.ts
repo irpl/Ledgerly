@@ -9,20 +9,6 @@ export const API_TOKEN_SCOPE_LABELS: Record<ApiTokenScopeValue, string> = {
   full: "Full access",
 };
 
-/** A token as the settings page sees it — never includes the secret. */
-export type ApiTokenSummary = {
-  id: string;
-  name: string;
-  /** Readable head of the token, e.g. "ldg_a1B2c3". */
-  prefix: string;
-  scope: ApiTokenScopeValue;
-  expiresAt: string | null;
-  /** Computed server-side: rendering must not depend on the client's clock. */
-  expired: boolean;
-  lastUsedAt: string | null;
-  createdAt: string;
-};
-
 /** Lifetimes offered when minting a token. */
 export const API_TOKEN_LIFETIMES = [
   { label: "No expiry", days: null },

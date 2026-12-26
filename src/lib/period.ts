@@ -18,30 +18,17 @@ export type PeriodRange = {
 };
 
 export function resolvePeriod(raw: string | undefined): PeriodRange {
-  const preset: PeriodPreset = PERIOD_PRESETS.includes(raw as PeriodPreset)
-    ? (raw as PeriodPreset)
-    : "this-month";
+  const preset = PERIOD_PRESETS.find((p) => p === raw) ?? "this-month";
   const now = new Date();
-  if (preset === "last-month") {
-    return {
-      preset,
-      start: new Date(now.getFullYear(), now.getMonth() - 1, 1),
-      end: new Date(now.getFullYear(), now.getMonth(), 1),
-      chartMonths: 6,
-    };
-  }
+  const [year, month] = [now.getFullYear(), now.getMonth()];
   if (preset === "this-year") {
-    return {
-      preset,
-      start: new Date(now.getFullYear(), 0, 1),
-      end: new Date(now.getFullYear() + 1, 0, 1),
-      chartMonths: 12,
-    };
+    return { preset, start: new Date(year, 0, 1), end: new Date(year + 1, 0, 1), chartMonths: 12 };
   }
+  const first = preset === "last-month" ? month - 1 : month;
   return {
     preset,
-    start: new Date(now.getFullYear(), now.getMonth(), 1),
-    end: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+    start: new Date(year, first, 1),
+    end: new Date(year, first + 1, 1),
     chartMonths: 6,
   };
 }
@@ -50,7 +37,6 @@ export function resolvePeriod(raw: string | undefined): PeriodRange {
 
 export const MIN_BUDGET_START_DAY = 1;
 export const MAX_BUDGET_START_DAY = 31;
-export const DEFAULT_BUDGET_START_DAY = 1;
 
 export type BudgetPeriod = {
   /** Calendar month the period *starts* in, e.g. "2026-07" for 25 Jul – 24 Aug. */
@@ -58,14 +44,6 @@ export type BudgetPeriod = {
   start: Date;
   end: Date; // exclusive
 };
-
-export function normalizeBudgetStartDay(day: number | null | undefined): number {
-  if (typeof day !== "number" || !Number.isFinite(day)) return DEFAULT_BUDGET_START_DAY;
-  const rounded = Math.round(day);
-  if (rounded < MIN_BUDGET_START_DAY) return MIN_BUDGET_START_DAY;
-  if (rounded > MAX_BUDGET_START_DAY) return MAX_BUDGET_START_DAY;
-  return rounded;
-}
 
 /**
  * The anchor date in a given month, clamped to months that are too short —
@@ -79,16 +57,12 @@ function anchorDate(year: number, month: number, day: number): Date {
 }
 
 /** The budget period containing `ref` for a user whose period starts on `startDay`. */
-export function resolveBudgetPeriod(
-  startDay: number | null | undefined,
-  ref: Date = new Date()
-): BudgetPeriod {
-  const day = normalizeBudgetStartDay(startDay);
+export function resolveBudgetPeriod(startDay: number, ref: Date = new Date()): BudgetPeriod {
   // Before this month's anchor, we're still inside the period that began last month.
-  const month = ref < anchorDate(ref.getFullYear(), ref.getMonth(), day)
+  const month = ref < anchorDate(ref.getFullYear(), ref.getMonth(), startDay)
     ? ref.getMonth() - 1
     : ref.getMonth();
-  return periodFromMonth(ref.getFullYear(), month, day);
+  return periodFromMonth(ref.getFullYear(), month, startDay);
 }
 
 function periodFromMonth(year: number, month: number, day: number): BudgetPeriod {
@@ -101,15 +75,9 @@ function periodFromMonth(year: number, month: number, day: number): BudgetPeriod
 }
 
 /** Expand a "YYYY-MM" budget-period label into its real range, or null if malformed. */
-export function parseBudgetPeriodLabel(
-  label: string,
-  startDay: number | null | undefined
-): BudgetPeriod | null {
-  const m = /^(\d{4})-(\d{2})$/.exec(label);
-  if (!m) return null;
-  const month = parseInt(m[2], 10) - 1;
-  if (month < 0 || month > 11) return null;
-  return periodFromMonth(parseInt(m[1], 10), month, normalizeBudgetStartDay(startDay));
+export function parseBudgetPeriodLabel(label: string, startDay: number): BudgetPeriod | null {
+  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(label);
+  return m && periodFromMonth(Number(m[1]), Number(m[2]) - 1, startDay);
 }
 
 /** Step a budget-period label forward/back by whole periods. */
@@ -120,8 +88,32 @@ export function shiftBudgetPeriod(label: string, delta: number): string {
   return monthLabel(d);
 }
 
+/**
+ * The budget periods a dashboard preset covers: the current one, the one before
+ * it, or every period of the current one's year so far.
+ */
+export function budgetPeriodsFor(
+  preset: PeriodPreset,
+  startDay: number,
+  ref: Date = new Date()
+): { labels: string[]; start: Date; end: Date } {
+  const current = resolveBudgetPeriod(startDay, ref);
+  if (preset === "this-year") {
+    const months = Number(current.label.slice(5));
+    const labels = Array.from({ length: months }, (_, i) =>
+      shiftBudgetPeriod(current.label, i + 1 - months)
+    );
+    return { labels, start: parseBudgetPeriodLabel(labels[0], startDay)!.start, end: current.end };
+  }
+  const period =
+    preset === "last-month"
+      ? parseBudgetPeriodLabel(shiftBudgetPeriod(current.label, -1), startDay)!
+      : current;
+  return { labels: [period.label], start: period.start, end: period.end };
+}
+
 /** "25 Jul – 24 Aug 2026" (end is exclusive, so show the last included day). */
-export function formatBudgetPeriod(period: BudgetPeriod): string {
+export function formatBudgetPeriod(period: Pick<BudgetPeriod, "start" | "end">): string {
   // Calendar arithmetic, not minus-24h — the latter lands on the wrong day
   // across a DST fall-back.
   const { end } = period;
@@ -136,13 +128,4 @@ export function formatBudgetPeriod(period: BudgetPeriod): string {
 
 export function monthLabel(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
-export function parseMonthLabel(label: string): { start: Date; end: Date } | null {
-  const m = /^(\d{4})-(\d{2})$/.exec(label);
-  if (!m) return null;
-  const year = parseInt(m[1], 10);
-  const month = parseInt(m[2], 10) - 1;
-  if (month < 0 || month > 11) return null;
-  return { start: new Date(year, month, 1), end: new Date(year, month + 1, 1) };
 }

@@ -1,24 +1,44 @@
 import Link from "next/link";
 import { getLiabilityRows } from "@/lib/liabilities";
 import { requireUserId } from "@/lib/current-user";
-import { availableCredit, payoffProgress } from "@/lib/account-shared";
+import {
+  availableCredit,
+  nextLoanPayment,
+  payoffProgress,
+  type AccountDTO,
+} from "@/lib/account-shared";
+import { localDate } from "@/lib/dates";
 import { formatMoney, amountClass } from "@/lib/money";
+import { Page, Table, also } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
+const FIGURES = ["Limit", "Balance", "Available", "Budget", "Spent", "Remaining"];
+
+/** A loan's progress, or what kind of account it is. */
+function summary(account: AccountDTO): string {
+  if (account.type !== "loan") return `Credit card · ${account.currency}`;
+  const { loanDetails: loan } = account;
+  const payoff = payoffProgress(account);
+  return (
+    (payoff !== null ? `${Math.round(payoff * 100)}% paid off` : "") +
+    also(loan && `${loan.interestRate}%`) +
+    also(loan?.nextPaymentDate && `next ${nextLoanPayment(loan.nextPaymentDate, localDate())}`)
+  );
+}
+
 export default async function LiabilitiesPage() {
-  const userId = await requireUserId();
-  const rows = await getLiabilityRows(userId);
+  const rows = await getLiabilityRows(await requireUserId());
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Loans &amp; credit</h1>
+    <Page
+      title="Loans & credit"
+      actions={
         <Link href="/transfers/new" className="btn-primary">
           Record payment
         </Link>
-      </header>
-
+      }
+    >
       {rows.length === 0 ? (
         <p className="text-muted">
           No loans or credit cards yet.{" "}
@@ -28,86 +48,40 @@ export default async function LiabilitiesPage() {
           .
         </p>
       ) : (
-        <div className="card p-0! overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border-subtle text-left text-xs uppercase tracking-wide text-muted">
-                <th className="p-3 font-semibold">Name</th>
-                <th className="p-3 font-semibold text-right">Limit</th>
-                <th className="p-3 font-semibold text-right">Balance</th>
-                <th className="p-3 font-semibold text-right">Available</th>
-                <th className="p-3 font-semibold text-right">Budget</th>
-                <th className="p-3 font-semibold text-right">Spent</th>
-                <th className="p-3 font-semibold text-right">Remaining</th>
-                <th className="p-3" aria-label="Actions" />
+        <Table columns={[["Name"], ...FIGURES.map((f) => [f, "text-right"] as const), [""]]}>
+          {rows.map(({ account, budget, spent, remaining }) => {
+            const money = (minor: number | null) =>
+              minor === null ? "—" : formatMoney(minor, account.currency);
+            return (
+              <tr key={account.id} className="hover:bg-surface-raised transition-colors duration-150">
+                <td className="p-3">
+                  <Link
+                    href={`/accounts/${account.id}`}
+                    className="font-medium hover:underline cursor-pointer"
+                  >
+                    {account.name}
+                  </Link>
+                  <div className="text-xs text-muted">{summary(account)}</div>
+                </td>
+                <td className="num-cell">{money(account.creditLimit)}</td>
+                <td className={`num-cell ${amountClass(account.currentBalance)}`}>
+                  {money(account.currentBalance)}
+                </td>
+                <td className="num-cell">{money(availableCredit(account))}</td>
+                <td className="num-cell">{money(budget)}</td>
+                <td className="num-cell">{money(spent)}</td>
+                <td className={`num-cell ${remaining === null ? "" : amountClass(remaining)}`}>
+                  {money(remaining)}
+                </td>
+                <td className="p-3 text-right">
+                  <Link href={`/transfers/new?to=${account.id}`} className="btn-ghost btn-sm">
+                    Pay
+                  </Link>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-border-subtle">
-              {rows.map(({ account, budget, spent, remaining }) => {
-                const available = availableCredit(account);
-                const payoff = payoffProgress(account);
-                const isLoan = account.type === "loan";
-                return (
-                  <tr key={account.id} className="hover:bg-surface-raised transition-colors duration-150">
-                    <td className="p-3">
-                      <Link
-                        href={`/accounts/${account.id}`}
-                        className="font-medium hover:underline cursor-pointer"
-                      >
-                        {account.name}
-                      </Link>
-                      <div className="text-xs text-muted">
-                        {isLoan ? (
-                          <>
-                            {payoff !== null && `${Math.round(payoff * 100)}% paid off`}
-                            {account.loanDetails?.interestRate != null &&
-                              ` · ${account.loanDetails.interestRate}%`}
-                            {account.loanDetails?.nextPaymentDate &&
-                              ` · next ${account.loanDetails.nextPaymentDate.slice(0, 10)}`}
-                          </>
-                        ) : (
-                          `Credit card · ${account.currency}`
-                        )}
-                      </div>
-                    </td>
-                    <td className="p-3 text-right amount whitespace-nowrap">
-                      {account.creditLimit !== null
-                        ? formatMoney(account.creditLimit, account.currency)
-                        : "—"}
-                    </td>
-                    <td className={`p-3 text-right whitespace-nowrap ${amountClass(account.currentBalance)}`}>
-                      {formatMoney(account.currentBalance, account.currency)}
-                    </td>
-                    <td className="p-3 text-right amount whitespace-nowrap">
-                      {available !== null ? formatMoney(available, account.currency) : "—"}
-                    </td>
-                    <td className="p-3 text-right amount whitespace-nowrap">
-                      {budget !== null ? formatMoney(budget, account.currency) : "—"}
-                    </td>
-                    <td className="p-3 text-right amount whitespace-nowrap">
-                      {formatMoney(spent, account.currency)}
-                    </td>
-                    <td
-                      className={`p-3 text-right whitespace-nowrap ${
-                        remaining === null ? "amount" : amountClass(remaining)
-                      }`}
-                    >
-                      {remaining !== null ? formatMoney(remaining, account.currency) : "—"}
-                    </td>
-                    <td className="p-3 text-right">
-                      <Link
-                        href={`/transfers/new?to=${account.id}`}
-                        className="btn-ghost px-3! py-1.5! text-xs"
-                      >
-                        Pay
-                      </Link>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+            );
+          })}
+        </Table>
       )}
 
       <p className="text-xs text-muted max-w-2xl">
@@ -115,7 +89,6 @@ export default async function LiabilitiesPage() {
         loans. Remaining = budget − spent. Loan payments are recorded as transfers and
         reduce the remaining principal in full.
       </p>
-    </div>
+    </Page>
   );
 }
-

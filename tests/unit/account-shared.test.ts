@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
   availableCredit,
+  creditUsed,
   payoffProgress,
   totalsByCurrency,
-  type AccountDTO,
-} from "@/lib/account-shared";
+  type AccountDTO, nextLoanPayment } from "@/lib/account-shared";
 
 function account(overrides: Partial<AccountDTO>): AccountDTO {
   return {
@@ -39,6 +39,11 @@ describe("availableCredit (spec §3.2: available = limit + balance)", () => {
     expect(availableCredit(account({ type: "checking" }))).toBeNull();
     expect(availableCredit(account({ type: "credit_card", creditLimit: null }))).toBeNull();
   });
+});
+
+it("creditUsed is a share of the limit, and 0 for an overpaid card", () => {
+  const used = (currentBalance: number) => creditUsed(account({ creditLimit: 1000, currentBalance }));
+  expect([used(-250), used(-1500), used(649)]).toEqual([25, 150, 0]);
 });
 
 describe("payoffProgress (1 − remaining ÷ principal)", () => {
@@ -85,5 +90,13 @@ describe("totalsByCurrency", () => {
     expect(totals.get("JMD")).toBe(6_000);
     expect(totals.get("USD")).toBe(250_000);
     expect(totals.size).toBe(2);
+  });
+});
+
+describe("nextLoanPayment", () => {
+  it("rolls a past date forward by whole months", () => {
+    expect(nextLoanPayment("2026-01-31T00:00:00.000Z", "2026-02-10")).toBe("2026-02-28");
+    expect(nextLoanPayment("2026-01-15", "2026-01-15")).toBe("2026-01-15");
+    expect(nextLoanPayment("2026-03-15", "2026-01-15")).toBe("2026-03-15");
   });
 });

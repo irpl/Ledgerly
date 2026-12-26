@@ -7,8 +7,9 @@
 // unit-testable.
 import { z } from "zod";
 import { APP_VERSION } from "@/lib/version";
+import { AppError } from "@/lib/errors";
 import { findTool, listTools } from "@/lib/mcp/registry";
-import { ToolError, ToolInputError, type ToolContext } from "@/lib/mcp/types";
+import type { ToolContext } from "@/lib/mcp/types";
 
 export const LATEST_PROTOCOL_VERSION = "2025-06-18";
 
@@ -70,7 +71,7 @@ export type JsonRpcId = string | number | null;
 
 export type JsonRpcResponse =
   | { jsonrpc: "2.0"; id: JsonRpcId; result: unknown }
-  | { jsonrpc: "2.0"; id: JsonRpcId; error: { code: number; message: string; data?: unknown } };
+  | { jsonrpc: "2.0"; id: JsonRpcId; error: { code: number; message: string } };
 
 const requestSchema = z.object({
   jsonrpc: z.literal(JSONRPC_VERSION),
@@ -84,13 +85,8 @@ function result(id: JsonRpcId, value: unknown): JsonRpcResponse {
   return { jsonrpc: JSONRPC_VERSION, id, result: value };
 }
 
-function failure(
-  id: JsonRpcId,
-  code: number,
-  message: string,
-  data?: unknown
-): JsonRpcResponse {
-  return { jsonrpc: JSONRPC_VERSION, id, error: { code, message, ...(data ? { data } : {}) } };
+export function failure(id: JsonRpcId, code: number, message: string): JsonRpcResponse {
+  return { jsonrpc: JSONRPC_VERSION, id, error: { code, message } };
 }
 
 /** Tool results are text content; a failed call is flagged rather than thrown. */
@@ -104,10 +100,7 @@ function toolResult(payload: unknown, isError = false) {
 // ---------- Method handlers ----------
 
 function handleInitialize(params: unknown) {
-  const requested =
-    typeof params === "object" && params !== null && "protocolVersion" in params
-      ? String((params as { protocolVersion: unknown }).protocolVersion)
-      : null;
+  const requested = (params as { protocolVersion?: string } | undefined)?.protocolVersion;
   return {
     // Echo the client's revision when we speak it, else offer our newest and
     // let the client decide whether it can continue.
@@ -123,72 +116,41 @@ function handleInitialize(params: unknown) {
 
 const callParamsSchema = z.object({
   name: z.string(),
-  arguments: z.record(z.string(), z.unknown()).optional(),
+  arguments: z.record(z.string(), z.unknown()).default({}),
 });
 
-type ToolCallOutcome =
-  | { kind: "invalid-params"; message: string }
-  | { kind: "result"; payload: ReturnType<typeof toolResult> };
-
-async function handleToolCall(params: unknown, ctx: ToolContext): Promise<ToolCallOutcome> {
-  const parsedParams = callParamsSchema.safeParse(params);
-  if (!parsedParams.success) {
-    return {
-      kind: "invalid-params",
-      message: "tools/call needs a tool `name` and an `arguments` object.",
-    };
-  }
-  const { name, arguments: rawArgs } = parsedParams.data;
-
-  const tool = findTool(name);
-  if (!tool) {
-    return { kind: "result", payload: toolResult({ error: `Unknown tool "${name}".` }, true) };
-  }
-  if (!tool.readOnly && ctx.scope === "read") {
-    return {
-      kind: "result",
-      payload: toolResult(
-        {
-          error:
-            `This API token is read-only, so "${name}" is not available. ` +
-            "Create a full-access token in Ledgerly under Settings → Claude / MCP access.",
-        },
-        true
-      ),
-    };
-  }
-
+async function callTool({ name, arguments: args }: z.output<typeof callParamsSchema>, ctx: ToolContext) {
   try {
-    return { kind: "result", payload: toolResult(await tool.run(rawArgs ?? {}, ctx)) };
-  } catch (error) {
-    if (error instanceof ToolInputError) {
-      return {
-        kind: "result",
-        payload: toolResult(
-          { error: `Invalid arguments for "${name}".`, issues: error.issues },
-          true
-        ),
-      };
+    const tool = findTool(name);
+    if (!tool) throw new AppError(`Unknown tool "${name}".`);
+    if (!tool.readOnly && ctx.scope === "read") {
+      throw new AppError(
+        `This API token is read-only, so "${name}" is not available. ` +
+          "Create a full-access token in Ledgerly under Settings → Claude / MCP access."
+      );
     }
-    if (error instanceof ToolError) {
-      return { kind: "result", payload: toolResult({ error: error.message }, true) };
+    return toolResult(await tool.run(args, ctx));
+  } catch (e) {
+    if (e instanceof AppError) {
+      const { message, issues } = e;
+      return toolResult(
+        issues ? { error: `Invalid arguments for "${name}".`, issues } : { error: message },
+        true
+      );
     }
     // A bug or a database failure: keep the detail server-side, tell the model
     // enough to stop and report rather than retry blindly.
-    console.error(`[mcp] tool "${name}" failed`, error);
-    return {
-      kind: "result",
-      payload: toolResult(
-        { error: `"${name}" failed unexpectedly. The error was logged on the server.` },
-        true
-      ),
-    };
+    console.error(`[mcp] tool "${name}" failed`, e);
+    return toolResult(
+      { error: `"${name}" failed unexpectedly. The error was logged on the server.` },
+      true
+    );
   }
 }
 
 /**
  * Answer one JSON-RPC message. Returns null for notifications, which by
- * definition get no reply.
+ * definition get no reply — not even an error for an unknown one.
  */
 export async function handleRpcMessage(
   message: unknown,
@@ -199,27 +161,26 @@ export async function handleRpcMessage(
     return failure(null, ErrorCode.InvalidRequest, "Not a valid JSON-RPC 2.0 request.");
   }
   const { id, method, params } = parsed.data;
-  const isNotification = id === undefined;
-  const responseId: JsonRpcId = id ?? null;
-
-  // Notifications are acknowledged by silence; unknown ones are ignored on
-  // purpose, so a chatty client never gets an error it cannot act on.
-  if (isNotification) return null;
+  if (id === undefined) return null;
 
   switch (method) {
     case "initialize":
-      return result(responseId, handleInitialize(params));
+      return result(id, handleInitialize(params));
     case "ping":
-      return result(responseId, {});
+      return result(id, {});
     case "tools/list":
-      return result(responseId, { tools: listTools(ctx.scope) });
+      return result(id, { tools: listTools(ctx.scope) });
     case "tools/call": {
-      const outcome = await handleToolCall(params, ctx);
-      return outcome.kind === "invalid-params"
-        ? failure(responseId, ErrorCode.InvalidParams, outcome.message)
-        : result(responseId, outcome.payload);
+      const call = callParamsSchema.safeParse(params);
+      return call.success
+        ? result(id, await callTool(call.data, ctx))
+        : failure(
+            id,
+            ErrorCode.InvalidParams,
+            "tools/call needs a tool `name` and an `arguments` object."
+          );
     }
     default:
-      return failure(responseId, ErrorCode.MethodNotFound, `Unknown method "${method}".`);
+      return failure(id, ErrorCode.MethodNotFound, `Unknown method "${method}".`);
   }
 }

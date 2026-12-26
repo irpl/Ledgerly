@@ -6,12 +6,20 @@ describe("parseAmount", () => {
     expect(parseAmount("JMD 4,512.35")).toBe(451235);
     expect(parseAmount("$1,000.00")).toBe(100000);
     expect(parseAmount("312.98")).toBe(31298);
+    expect(parseAmount("J$ 4 512.35")).toBe(451235);
+    expect(parseAmount(".50")).toBe(50);
+  });
+
+  it("doesn't take the dot after a currency code for a decimal point", () => {
+    expect(parseAmount("JMD. 4,512.35")).toBe(451235);
   });
 
   it("rejects garbage, zero, and empty input", () => {
     expect(parseAmount("no digits here")).toBeNull();
     expect(parseAmount("")).toBeNull();
     expect(parseAmount("0.00")).toBeNull();
+    expect(parseAmount("0.001")).toBeNull();
+    expect(parseAmount("9".repeat(20))).toBeNull();
   });
 });
 
@@ -35,12 +43,39 @@ describe("parseEmailDate", () => {
     expect(d?.getDate()).toBe(2);
   });
 
+  it("reads a date that can only be month-first as month-first", () => {
+    expect(parseEmailDate("07/25/2026")).toEqual(new Date(2026, 6, 25));
+    expect(parseEmailDate("45/25/2026")).toBeNull();
+  });
+
+  it("keeps the moment when a timestamp gives one", () => {
+    expect(parseEmailDate("2026-07-03T02:30:00Z")).toEqual(new Date("2026-07-03T02:30:00Z"));
+    expect(parseEmailDate("2026-07-03t02:30:00z")).toEqual(new Date("2026-07-03T02:30:00Z"));
+  });
+
   it("returns null for unparseable input", () => {
     expect(parseEmailDate("not a date")).toBeNull();
+  });
+
+  it.each(["2026-02-30", "31-Feb-2026", "02-Foo-2026", "100000", "0026-07-02"])("refuses %s", (raw) => {
+    expect(parseEmailDate(raw)).toBeNull();
+  });
+});
+
+describe("parseRawMime limits", () => {
+  it("refuses a message made of thousands of parts", async () => {
+    const raw = 'Content-Type: multipart/mixed; boundary="b"\r\n\r\n' + "--b\r\n\r\nx\r\n".repeat(5000);
+    await expect(parseRawMime(raw)).rejects.toThrow("too many parts");
   });
 });
 
 describe("htmlToText", () => {
+  it("stays fast on hostile HTML", () => {
+    const started = Date.now();
+    for (const text of ["<style", "<", "<script>", "<a "]) htmlToText(text.repeat(100_000));
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
   it("strips tags, scripts, styles and decodes entities", () => {
     const html =
       "<html><style>.x{color:red}</style><body><p>Debited <b>JMD&nbsp;500.00</b></p>" +

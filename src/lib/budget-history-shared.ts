@@ -1,9 +1,7 @@
-// Client-safe pure helpers for resolving effective budget lines at any period.
+// Pure helper for resolving the budget lines that applied in any period.
 import type { FrequencyValue, PaymentMethodValue } from "@/lib/budget-shared";
 
-export type BudgetLineRevisionRecord = {
-  budgetLineId: string;
-  effectivePeriod: string; // "YYYY-MM"
+type LineFields = {
   name: string;
   categoryId: string;
   amount: number; // minor units
@@ -15,30 +13,13 @@ export type BudgetLineRevisionRecord = {
   active: boolean;
 };
 
-export type CurrentBudgetLineFallback = {
-  id: string;
-  name: string;
-  categoryId: string;
-  amount: number; // minor units
-  frequency: FrequencyValue;
-  paymentMethod: PaymentMethodValue;
-  fundingAccountId: string;
-  fundingAccountCurrency: string;
-  normalizedMonthly: number; // minor units
-  active: boolean;
-};
-
-export type EffectiveBudgetLine = {
+/** A line's state from `effectivePeriod` ("YYYY-MM") until its next revision. */
+export type BudgetLineRevisionRecord = LineFields & {
   budgetLineId: string;
-  name: string;
-  categoryId: string;
-  amount: number; // minor units
-  frequency: FrequencyValue;
-  paymentMethod: PaymentMethodValue;
-  fundingAccountId: string | null;
-  fundingAccountCurrency: string | null;
-  normalizedMonthly: number; // minor units
+  effectivePeriod: string;
 };
+export type CurrentBudgetLineFallback = LineFields & { id: string };
+export type EffectiveBudgetLine = LineFields & { budgetLineId: string };
 
 /**
  * Resolve which budget lines were active in `periodLabel` ("YYYY-MM").
@@ -55,48 +36,18 @@ export function resolveEffectiveBudgetLines(
   currentLines: readonly CurrentBudgetLineFallback[],
   periodLabel: string
 ): EffectiveBudgetLine[] {
-  const seenLineIds = new Set<string>();
-  const latestByLine = new Map<string, BudgetLineRevisionRecord>();
-
+  const latest = new Map<string, BudgetLineRevisionRecord>();
   for (const rev of revisions) {
-    seenLineIds.add(rev.budgetLineId);
-    if (rev.effectivePeriod > periodLabel) continue;
-    const prev = latestByLine.get(rev.budgetLineId);
-    if (!prev || rev.effectivePeriod >= prev.effectivePeriod) {
-      latestByLine.set(rev.budgetLineId, rev);
+    const prev = latest.get(rev.budgetLineId);
+    if (rev.effectivePeriod <= periodLabel && !(prev && prev.effectivePeriod > rev.effectivePeriod)) {
+      latest.set(rev.budgetLineId, rev);
     }
   }
-
-  const effective: EffectiveBudgetLine[] = [];
-  for (const rev of latestByLine.values()) {
-    if (!rev.active) continue;
-    effective.push({
-      budgetLineId: rev.budgetLineId,
-      name: rev.name,
-      categoryId: rev.categoryId,
-      amount: rev.amount,
-      frequency: rev.frequency,
-      paymentMethod: rev.paymentMethod,
-      fundingAccountId: rev.fundingAccountId,
-      fundingAccountCurrency: rev.fundingAccountCurrency,
-      normalizedMonthly: rev.normalizedMonthly,
-    });
-  }
-
-  for (const line of currentLines) {
-    if (seenLineIds.has(line.id) || !line.active) continue;
-    effective.push({
-      budgetLineId: line.id,
-      name: line.name,
-      categoryId: line.categoryId,
-      amount: line.amount,
-      frequency: line.frequency,
-      paymentMethod: line.paymentMethod,
-      fundingAccountId: line.fundingAccountId,
-      fundingAccountCurrency: line.fundingAccountCurrency,
-      normalizedMonthly: line.normalizedMonthly,
-    });
-  }
-
-  return effective.sort((a, b) => a.name.localeCompare(b.name));
+  const revised = new Set(revisions.map((rev) => rev.budgetLineId));
+  const unrevised = currentLines
+    .filter((line) => !revised.has(line.id))
+    .map((line) => ({ ...line, budgetLineId: line.id }));
+  return [...latest.values(), ...unrevised]
+    .filter((line) => line.active)
+    .sort((a, b) => a.name.localeCompare(b.name));
 }

@@ -1,0 +1,157 @@
+import { useId, type ComponentProps, type ElementType, type FormEvent, type ReactNode } from "react";
+
+type FieldProps<Tag extends "input" | "select" | "textarea"> = ComponentProps<Tag> & {
+  label: ReactNode;
+  labelClass?: string;
+  /** Class of the box around the label and the field. */
+  box?: string;
+  /** Goes under the field. */
+  hint?: ReactNode;
+};
+
+/** A label with its input, or another control named by `as`. */
+export function Field({
+  as: Control = "input",
+  id,
+  label,
+  labelClass = "",
+  box,
+  hint,
+  className = "",
+  ...rest
+}: FieldProps<"input"> & { as?: ElementType }) {
+  const autoId = useId();
+  return (
+    <div className={box}>
+      <label htmlFor={id ?? autoId} className={`label ${labelClass}`}>
+        {label}
+      </label>
+      <Control id={id ?? autoId} className={`input ${className}`} {...rest} />
+      {hint}
+    </div>
+  );
+}
+
+export function TextArea(props: FieldProps<"textarea">) {
+  return <Field {...(props as FieldProps<"input">)} as="textarea" />;
+}
+
+export type Option = readonly [value: string, label: string];
+
+export const options = (list: readonly Option[]) =>
+  list.map(([value, label]) => (
+    <option key={value} value={value}>
+      {label}
+    </option>
+  ));
+
+/** `children` are extra options before the list, such as "none". */
+export function SelectField({
+  list,
+  children,
+  ...props
+}: FieldProps<"select"> & { list: readonly Option[] }) {
+  return (
+    <Field {...(props as FieldProps<"input">)} as="select">
+      {children}
+      {options(list)}
+    </Field>
+  );
+}
+
+export const accountOptions = (accounts: { id: string; name: string; currency: string }[]) =>
+  accounts.map((a): Option => [a.id, `${a.name} (${a.currency})`]);
+
+export const nameOptions = (items: { id: string; name: string }[]) =>
+  items.map((i): Option => [i.id, i.name]);
+
+/** A choice from a fixed set and its labels, in the set's order. */
+export const labelOptions = <K extends string>(keys: readonly K[], labels: Record<K, string>) =>
+  keys.map((key): Option => [key, labels[key]]);
+
+/** Input props for an amount of money. */
+export const DECIMAL = { type: "number", step: "0.01", inputMode: "decimal" } as const;
+export const AMOUNT = { ...DECIMAL, className: "amount", placeholder: "0.00" } as const;
+
+/** A typed amount as a number, or null when it isn't above zero. */
+export function positiveAmount(text: string): number | null {
+  const amount = parseFloat(text);
+  return amount > 0 ? amount : null;
+}
+
+export function FormError({ error, className = "text-sm" }: { error: string | null; className?: string }) {
+  return error && <p role="alert" className={`${className} text-negative`}>{error}</p>;
+}
+
+/** A form around its fields: runs `save`, shows how it went, and has the buttons. */
+export function SaveForm({
+  form,
+  save,
+  label,
+  busyLabel = "Saving…",
+  saved,
+  onCancel,
+  disabled,
+  button = "",
+  errorClass = "text-sm",
+  className,
+  children,
+  value,
+  middle,
+  extra,
+}: {
+  form: { busy: boolean; done: boolean; error: string | null };
+  save: (e: FormEvent) => unknown;
+  label: ReactNode;
+  busyLabel?: ReactNode;
+  /** What to say once it worked. */
+  saved?: string;
+  /** Adds a Cancel button. */
+  onCancel?: () => void;
+  disabled?: boolean;
+  /** Class for the buttons. */
+  button?: string;
+  errorClass?: string;
+  className?: string;
+  children: ReactNode;
+  /** Tells the submit button apart when `middle` has another. */
+  value?: string;
+  /** Goes between the buttons, and after them. */
+  middle?: ReactNode;
+  extra?: ReactNode;
+}) {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save(e);
+      }}
+      className={className}
+    >
+      {children}
+      <FormError error={form.error} className={errorClass} />
+      {saved && form.done && (
+        <p role="status" className="text-sm text-secondary">
+          {saved}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="submit"
+          value={value}
+          disabled={form.busy || disabled}
+          className={`btn-primary ${button}`}
+        >
+          {form.busy ? busyLabel : label}
+        </button>
+        {middle}
+        {onCancel && (
+          <button type="button" onClick={onCancel} className={`btn-ghost ${button}`}>
+            Cancel
+          </button>
+        )}
+        {extra}
+      </div>
+    </form>
+  );
+}

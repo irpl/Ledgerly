@@ -45,30 +45,30 @@ describe("API tokens against the database", () => {
 
   it("resolves a minted token to its owner and scope", async () => {
     const user = await createTestUser();
-    const { token, summary } = await createApiToken(user.id, { name: "laptop", scope: "read" });
+    const { token, id } = await createApiToken(user.id, { name: "laptop", scope: "read" });
 
     const authenticated = await authenticateToken(token);
-    expect(authenticated).toEqual({ tokenId: summary.id, userId: user.id, scope: "read" });
+    expect(authenticated).toEqual({ tokenId: id, userId: user.id, scope: "read" });
     // Stored hashed: the secret itself is nowhere in the row.
-    const stored = await prisma.apiToken.findUniqueOrThrow({ where: { id: summary.id } });
+    const stored = await prisma.apiToken.findUniqueOrThrow({ where: { id } });
     expect(stored.tokenHash).not.toContain(token);
-    expect(summary.prefix.length).toBeLessThan(token.length);
+    expect(stored.prefix.length).toBeLessThan(token.length);
   });
 
   it("rejects unknown, revoked and expired tokens", async () => {
     const user = await createTestUser();
-    const { token, summary } = await createApiToken(user.id, { name: "laptop", scope: "full" });
+    const { token, id } = await createApiToken(user.id, { name: "laptop", scope: "full" });
 
     expect(await authenticateToken("ldg_not-a-real-token")).toBeNull();
     expect(await authenticateToken("no-prefix")).toBeNull();
 
     await prisma.apiToken.update({
-      where: { id: summary.id },
+      where: { id },
       data: { expiresAt: new Date(Date.now() - 1000) },
     });
     expect(await authenticateToken(token)).toBeNull();
 
-    await prisma.apiToken.delete({ where: { id: summary.id } });
+    await prisma.apiToken.delete({ where: { id } });
     expect(await authenticateToken(token)).toBeNull();
   });
 });
@@ -260,6 +260,57 @@ describe("MCP tools: accounts and transactions", () => {
     // Confirming twice is a clear error, not a silent double count.
     const again = await call(ctx, "confirm_transaction", { transactionId: pending.id });
     expect(again.isError).toBe(true);
+  });
+});
+
+describe("MCP tools: the web app's rules apply here too", () => {
+  beforeEach(resetDb);
+  afterAll(() => prisma.$disconnect());
+
+  it("keeps categories two levels deep, with no loops or duplicates", async () => {
+    const ctx = await contextFor();
+    const make = async (name: string, parentId?: string) =>
+      (await ok(ctx, "create_category", { name, kind: "expense", parentId })).category as {
+        id: string;
+      };
+    const home = await make("Home");
+    const rent = await make("Rent", home.id);
+    const move = (categoryId: string, parentId: string) =>
+      call(ctx, "update_category", { categoryId, parentId });
+    expect((await move(home.id, rent.id)).error).toMatch(/top-level/);
+    expect((await move(home.id, home.id)).error).toMatch(/own parent/);
+    const again = await call(ctx, "create_category", { name: "Home", kind: "expense" });
+    expect(again.error).toMatch(/already exists/);
+  });
+
+  it("totals only confirmed money unless pending is asked for, and pages without gaps", async () => {
+    const ctx = await contextFor();
+    const { account } = await ok(ctx, "create_account", { name: "NCB", type: "checking" });
+    const { id: accountId } = account as { id: string };
+    expect(account).toMatchObject({ currency: "JMD", openingBalance: 0, balance: 0 });
+    for (const day of [1, 2, 3]) {
+      const occurredAt = `2026-09-0${day}`;
+      await ok(ctx, "create_transaction", { accountId, amount: 0.1, direction: "out", occurredAt });
+    }
+    await prisma.transaction.create({
+      data: { accountId, amount: -10n, occurredAt: new Date(TODAY), status: "pending_review" },
+    });
+    const all = await ok(ctx, "list_transactions", { limit: 2, from: "2026-09-01" });
+    expect(all).toMatchObject({ matchCount: 4, totalsByCurrency: { JMD: { out: 0.3, count: 3 } } });
+    const rest = await ok(ctx, "list_transactions", { limit: 2, cursor: all.nextCursor });
+    expect(rest).toMatchObject({ nextCursor: null });
+    expect(rest.transactions).toHaveLength(2);
+    expect((await call(ctx, "list_transactions", { cursor: "gone" })).error).toMatch(/cursor/);
+    const pending = await ok(ctx, "list_transactions", { status: "pending_review" });
+    expect(pending).toMatchObject({ totalsByCurrency: { JMD: { out: 0.1, count: 1 } } });
+  });
+
+  it("names the bad argument", async () => {
+    const ctx = await contextFor();
+    const outcome = await call(ctx, "create_account", { name: "X", type: "checking", openingBalance: 1e13 });
+    expect(outcome.isError).toBe(true);
+    expect(outcome.issues).toMatchObject([{ field: "openingBalance" }]);
+    expect((await call(ctx, "create_account", { name: "X", type: "loan" })).error).toMatch(/loan/);
   });
 });
 

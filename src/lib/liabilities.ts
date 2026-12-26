@@ -1,7 +1,8 @@
 // Server-only: shared loans + credit-card liability view (§5.7).
 import { prisma } from "@/lib/prisma";
-import { toAccountDTO } from "@/lib/accounts";
-import type { AccountDTO } from "@/lib/account-shared";
+import { LIABILITY_TYPES, type AccountDTO } from "@/lib/account-shared";
+import { loadAccounts } from "@/lib/page-data";
+import { resolvePeriod } from "@/lib/period";
 
 export type LiabilityRow = {
   account: AccountDTO;
@@ -13,25 +14,13 @@ export type LiabilityRow = {
   remaining: number | null;
 };
 
-export function currentMonthRange(): { start: Date; end: Date } {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-  return { start, end };
-}
-
 export async function getLiabilityRows(userId: string): Promise<LiabilityRow[]> {
-  const { start, end } = currentMonthRange();
+  const { start, end } = resolvePeriod("this-month");
 
-  const accounts = await prisma.account.findMany({
-    where: { userId, archived: false, type: { in: ["credit_card", "loan"] } },
-    include: { loanDetails: true },
-    orderBy: { createdAt: "asc" },
-  });
+  const accounts = await loadAccounts(userId, { archived: false, type: { in: LIABILITY_TYPES } });
 
   return Promise.all(
-    accounts.map(async (raw) => {
-      const account = toAccountDTO(raw);
+    accounts.map(async (account) => {
       const isLoan = account.type === "loan";
 
       // Cards: what was charged this month (purchases, not transfer payments).

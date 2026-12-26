@@ -1,24 +1,43 @@
 import { prisma } from "@/lib/prisma";
 import { getAdminUser, requireUserId } from "@/lib/current-user";
-import { toAccountDTO } from "@/lib/accounts";
-import { toTransactionDTO } from "@/lib/transactions";
-import {
-  ReviewQueue,
-  type PendingItem,
-  type UnmatchedEmail,
-  type RuleItem,
-} from "@/components/review-queue";
-import { UnroutedEmails } from "@/components/unrouted-emails";
+import { possibleDuplicates, toTransactionDTO, TRANSACTION_INCLUDE } from "@/lib/transactions";
 import { PARSER_RULE_ORDER } from "@/lib/email-parser";
+import { localDate } from "@/lib/dates";
+import { loadAccounts, loadCategories } from "@/lib/page-data";
+import { ReviewQueue } from "@/components/review-queue";
+import { UnroutedEmails } from "@/components/unrouted-emails";
+import { Page } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
+/** Admins also see emails no user matched, and can assign them. */
+async function Unrouted() {
+  if (!(await getAdminUser())) return null;
+  const emails = await prisma.rawEmail.findMany({
+    where: { userId: null },
+    orderBy: { receivedAt: "desc" },
+    take: 50,
+    select: { id: true, fromAddress: true, toAddress: true, subject: true, receivedAt: true },
+  });
+  if (emails.length === 0) return null;
+  const users = await prisma.user.findMany({
+    select: { id: true, email: true, displayName: true },
+    orderBy: { email: "asc" },
+  });
+  return (
+    <UnroutedEmails
+      emails={emails.map((e) => ({ ...e, receivedAt: localDate(e.receivedAt) }))}
+      users={users.map((u) => [u.id, u.displayName ? `${u.displayName} (${u.email})` : u.email])}
+    />
+  );
+}
+
 export default async function ReviewPage() {
   const userId = await requireUserId();
-  const [pendingRows, emailRows, ruleRows, accounts] = await Promise.all([
+  const [pending, emails, rules, accounts, categories] = await Promise.all([
     prisma.transaction.findMany({
       where: { status: "pending_review", account: { userId } },
-      include: { account: true, category: true, vendor: true, rawEmail: true },
+      include: { ...TRANSACTION_INCLUDE, rawEmail: true },
       orderBy: { createdAt: "desc" },
     }),
     prisma.rawEmail.findMany({
@@ -34,83 +53,39 @@ export default async function ReviewPage() {
       },
       orderBy: PARSER_RULE_ORDER,
     }),
-    prisma.account.findMany({
-      where: { userId, archived: false },
-      include: { loanDetails: true },
-      orderBy: { createdAt: "asc" },
-    }),
+    loadAccounts(userId, {}),
+    loadCategories(userId, [{ name: "asc" }, { kind: "asc" }]),
   ]);
-
-  // Admins also see unrouted emails (no user matched) and can assign them.
-  const admin = await getAdminUser();
-  const [unroutedRows, allUsers] = admin
-    ? await Promise.all([
-        prisma.rawEmail.findMany({
-          where: { userId: null },
-          orderBy: { receivedAt: "desc" },
-          take: 50,
-        }),
-        prisma.user.findMany({
-          select: { id: true, email: true, displayName: true },
-          orderBy: { email: "asc" },
-        }),
-      ])
-    : [[], []];
-
-  const pending: PendingItem[] = pendingRows.map((t) => ({
-    ...toTransactionDTO(t),
-    email: t.rawEmail ? { from: t.rawEmail.fromAddress, subject: t.rawEmail.subject } : null,
-  }));
-  const unmatchedEmails: UnmatchedEmail[] = emailRows.map((e) => ({
-    id: e.id,
-    fromAddress: e.fromAddress,
-    subject: e.subject,
-    body: e.body.length > 4000 ? `${e.body.slice(0, 4000)}…` : e.body,
-    receivedAt: e.receivedAt.toISOString(),
-    parseStatus: e.parseStatus,
-    parseError: e.parseError,
-  }));
-  const rules: RuleItem[] = ruleRows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    senderMatch: r.senderMatch,
-    subjectPattern: r.subjectPattern,
-    bodyPattern: r.bodyPattern,
-    defaultDirection: r.defaultDirection,
-    accountId: r.accountId,
-    accountName: r.account.name,
-    priority: r.priority,
-    parsedEmails: r._count.rawEmails,
-  }));
+  const duplicates = await possibleDuplicates(userId, pending);
+  for (const twin of duplicates.values()) twin.occurredAt = localDate(twin.occurredAt);
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Review</h1>
+    <Page title="Review">
       <p className="text-sm text-muted max-w-2xl">
         Bank-alert emails land here first. Nothing affects a balance until you confirm
         it. Emails that no rule matched can be turned into rules below.
       </p>
       <ReviewQueue
-        pending={pending}
-        unmatchedEmails={unmatchedEmails}
-        rules={rules}
-        accounts={accounts.map(toAccountDTO)}
+        pending={pending.map((t) => ({
+          ...toTransactionDTO(t),
+          email: t.rawEmail && { from: t.rawEmail.fromAddress, subject: t.rawEmail.subject },
+          date: localDate(t.occurredAt),
+          duplicate: duplicates.get(t.id) ?? null,
+        }))}
+        unmatchedEmails={emails.map((e) => ({
+          ...e,
+          receivedAt: localDate(e.receivedAt),
+          body: e.body.length > 4000 ? `${e.body.slice(0, 4000)}…` : e.body,
+        }))}
+        rules={rules.map(({ account, _count, ...rule }) => ({
+          ...rule,
+          accountName: account.name,
+          parsedEmails: _count.rawEmails,
+        }))}
+        accounts={accounts}
+        categories={categories}
       />
-      {admin && unroutedRows.length > 0 && (
-        <UnroutedEmails
-          emails={unroutedRows.map((e) => ({
-            id: e.id,
-            fromAddress: e.fromAddress,
-            toAddress: e.toAddress,
-            subject: e.subject,
-            receivedAt: e.receivedAt.toISOString(),
-          }))}
-          users={allUsers.map((u) => ({
-            id: u.id,
-            label: u.displayName ? `${u.displayName} (${u.email})` : u.email,
-          }))}
-        />
-      )}
-    </div>
+      <Unrouted />
+    </Page>
   );
 }

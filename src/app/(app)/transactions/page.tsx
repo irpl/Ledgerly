@@ -1,88 +1,115 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/current-user";
-import { toTransactionDTO } from "@/lib/transactions";
+import { toTransactionDTO, TRANSACTION_INCLUDE } from "@/lib/transactions";
+import {
+  cleanSearchParams,
+  filtersFromParams,
+  transactionTotals,
+  transactionWhere,
+} from "@/lib/transaction-search";
 import type { TransactionDTO } from "@/lib/transaction-shared";
-import { formatMoney, amountClass } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import { TransactionSearch } from "@/components/transaction-search";
+import { Page, TransactionLink, also } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
-function dateLabel(iso: string): string {
-  return new Date(iso).toLocaleDateString("en-JM", {
+const PAGE_SIZE = 50;
+
+const dateLabel = (t: TransactionDTO) =>
+  new Date(t.occurredAt).toLocaleDateString("en-JM", {
     weekday: "short",
     year: "numeric",
     month: "short",
     day: "numeric",
   });
+
+function Badge({ className, children }: { className: string; children: string }) {
+  return (
+    <span
+      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${className}`}
+    >
+      {children}
+    </span>
+  );
 }
 
-function groupByDay(transactions: TransactionDTO[]): Map<string, TransactionDTO[]> {
-  const groups = new Map<string, TransactionDTO[]>();
-  for (const t of transactions) {
-    const key = dateLabel(t.occurredAt);
-    const list = groups.get(key) ?? [];
-    list.push(t);
-    groups.set(key, list);
-  }
-  return groups;
+function Total({ label, amount, currency }: { label: string; amount: number; currency: string }) {
+  if (amount <= 0) return null;
+  return (
+    <span className="whitespace-nowrap">
+      {label} <span className="amount text-foreground">{formatMoney(amount, currency)}</span>
+    </span>
+  );
 }
 
 export default async function TransactionsPage(props: {
-  searchParams: Promise<{ account?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const userId = await requireUserId();
-  const searchParams = await props.searchParams;
-  const accountFilter = searchParams.account;
+  const raw = await props.searchParams;
+  const params = cleanSearchParams(raw);
+  const filters = filtersFromParams(params);
+  const where = transactionWhere(userId, filters);
+  const filtered = Object.keys(params).length > 0;
 
-  const [rows, accounts] = await Promise.all([
-    prisma.transaction.findMany({
-      where: {
-        account: { userId },
-        ...(accountFilter ? { accountId: accountFilter } : {}),
-      },
-      include: { account: true, category: true, vendor: true },
-      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-      take: 100,
-    }),
+  const [count, totals, accounts, categories] = await Promise.all([
+    prisma.transaction.count({ where }),
+    // Transfers move money between the user's own accounts, and pending rows
+    // aren't in any balance yet, so neither belongs in "out" and "in".
+    transactionTotals(
+      transactionWhere(userId, {
+        ...filters,
+        status: filters.status ?? "confirmed",
+        excludeTransfers: true,
+      })
+    ),
     prisma.account.findMany({
-      where: { userId, archived: false },
-      orderBy: { createdAt: "asc" },
+      where: { userId },
+      orderBy: [{ archived: "asc" }, { createdAt: "asc" }],
+      select: { id: true, name: true, archived: true, currency: true },
+    }),
+    prisma.category.findMany({
+      where: { userId },
+      orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
   ]);
-  const transactions = rows.map(toTransactionDTO);
-  const groups = groupByDay(transactions);
+
+  const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
+  const page = Math.min(pages, Math.max(1, Math.floor(Number(raw.page)) || 1));
+  const rows = await prisma.transaction.findMany({
+    where,
+    include: TRANSACTION_INCLUDE,
+    orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+    skip: (page - 1) * PAGE_SIZE,
+    take: PAGE_SIZE,
+  });
+  const days = Map.groupBy(rows.map(toTransactionDTO), dateLabel);
+
+  const query = (toPage: number) => {
+    const q = new URLSearchParams(params);
+    if (toPage > 1) q.set("page", String(toPage));
+    return q.toString();
+  };
+  // The edit page returns here with the same filters and page.
+  const back = query(page) && `?back=${encodeURIComponent(query(page))}`;
+
+  const pageLink = (toPage: number, label: string) =>
+    toPage >= 1 && toPage <= pages ? (
+      <Link href={`/transactions?${query(toPage)}`} className="btn-ghost">
+        {label}
+      </Link>
+    ) : (
+      <span />
+    );
 
   return (
-    <div className="space-y-6">
-      <header className="flex items-center justify-between gap-4 flex-wrap">
-        <h1 className="text-2xl font-bold">Transactions</h1>
+    <Page
+      title="Transactions"
+      actions={
         <div className="flex items-center gap-3">
-          <nav className="flex gap-1.5 flex-wrap" aria-label="Filter by account">
-            <Link
-              href="/transactions"
-              className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors duration-200 ${
-                !accountFilter
-                  ? "border-secondary text-secondary bg-primary/20"
-                  : "border-border-strong text-muted hover:bg-surface-raised"
-              }`}
-            >
-              All
-            </Link>
-            {accounts.map((a) => (
-              <Link
-                key={a.id}
-                href={`/transactions?account=${a.id}`}
-                className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors duration-200 ${
-                  accountFilter === a.id
-                    ? "border-secondary text-secondary bg-primary/20"
-                    : "border-border-strong text-muted hover:bg-surface-raised"
-                }`}
-              >
-                {a.name}
-              </Link>
-            ))}
-          </nav>
           <Link href="/transfers/new" className="btn-ghost">
             Transfer
           </Link>
@@ -90,60 +117,96 @@ export default async function TransactionsPage(props: {
             + Transaction
           </Link>
         </div>
-      </header>
+      }
+    >
+      <TransactionSearch
+        params={params}
+        accounts={accounts.map(({ id, name, archived }) => ({
+          id,
+          name: name + (archived ? " (archived)" : ""),
+        }))}
+        categories={categories}
+        currencies={[...new Set(accounts.map((a) => a.currency))].sort()}
+      />
 
-      {transactions.length === 0 ? (
-        <p className="text-muted">
-          No transactions yet.{" "}
-          <Link href="/transactions/new" className="text-secondary underline">
-            Add your first one
-          </Link>
-          .
-        </p>
-      ) : (
-        [...groups.entries()].map(([label, items]) => (
-          <section key={label}>
-            <h2 className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">
-              {label}
-            </h2>
-            <ul className="card p-0! divide-y divide-border-subtle">
-              {items.map((t) => (
-                <li key={t.id}>
-                  <Link
-                    href={`/transactions/${t.id}/edit`}
-                    className="flex items-center justify-between gap-3 p-3 cursor-pointer transition-colors duration-200 hover:bg-surface-raised"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium truncate">
-                        {t.vendorName ?? t.description ?? "—"}
-                        {t.transferGroupId && (
-                          <span className="ml-2 rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-secondary">
-                            {t.loanSourceId ? "Loan payment" : "Transfer"}
-                          </span>
-                        )}
-                        {t.status === "pending_review" && (
-                          <span className="ml-2 rounded bg-destructive/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-negative">
-                            Pending
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-muted truncate">
-                        {t.accountName}
-                        {t.categoryName ? ` · ${t.categoryName}` : ""}
-                        {t.vendorName && t.description ? ` · ${t.description}` : ""}
-                      </div>
-                    </div>
-                    <div className={`text-sm font-semibold ${amountClass(t.amount)}`}>
-                      {formatMoney(t.amount, t.accountCurrency, { sign: true })}
-                    </div>
-                  </Link>
-                </li>
+      {count > 0 && (
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-sm text-muted">
+          <span>
+            {count.toLocaleString("en-JM")} transaction{count === 1 ? "" : "s"}
+          </span>
+          {filtered && (
+            <>
+              {totals.map((t) => (
+                <span key={t.currency} className="flex flex-wrap gap-x-4">
+                  <Total label="Out" amount={t.out} currency={t.currency} />
+                  <Total label="In" amount={t.in} currency={t.currency} />
+                </span>
               ))}
-            </ul>
-          </section>
-        ))
+              <Link href="/transactions" className="text-secondary underline">
+                Clear filters
+              </Link>
+              {totals.length > 0 && (
+                <span className="w-full text-xs">
+                  Totals leave out transfers
+                  {filters.status === "pending_review" ? "." : " and pending items."}
+                </span>
+              )}
+            </>
+          )}
+        </div>
       )}
-    </div>
+
+      {rows.length === 0 && (
+        <p className="text-muted">
+          {filtered ? "No transactions match. " : "No transactions yet. "}
+          <Link
+            href={filtered ? "/transactions" : "/transactions/new"}
+            className="text-secondary underline"
+          >
+            {filtered ? "Clear filters" : "Add your first one"}
+          </Link>
+        </p>
+      )}
+      {[...days].map(([label, items]) => (
+        <section key={label}>
+          <h2 className="text-xs font-semibold text-muted uppercase tracking-wide mb-2">{label}</h2>
+          <ul className="list-card">
+            {items.map((t) => (
+              <TransactionLink
+                key={t.id}
+                t={t}
+                href={`/transactions/${t.id}/edit${back}`}
+                badges={
+                  <>
+                    {t.transferGroupId && (
+                      <Badge className="bg-primary/20 text-secondary">
+                        {t.loanSourceId ? "Loan payment" : "Transfer"}
+                      </Badge>
+                    )}
+                    {t.status === "pending_review" && (
+                      <Badge className="bg-destructive/20 text-negative">Pending</Badge>
+                    )}
+                  </>
+                }
+              >
+                {t.accountName}
+                {also(t.categoryName)}
+                {also(t.vendorName && t.description)}
+              </TransactionLink>
+            ))}
+          </ul>
+        </section>
+      ))}
+
+      {pages > 1 && (
+        <nav className="flex items-center justify-between gap-3 text-sm" aria-label="Pages">
+          {pageLink(page - 1, "Newer")}
+          <span className="text-muted">
+            Page {page} of {pages}
+          </span>
+          {pageLink(page + 1, "Older")}
+        </nav>
+      )}
+    </Page>
   );
 }
-

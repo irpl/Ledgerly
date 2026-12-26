@@ -2,134 +2,129 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/current-user";
-import { toAccountDTO } from "@/lib/accounts";
-import { toTransactionDTO } from "@/lib/transactions";
+import { toTransactionDTO, transferDescription, TRANSACTION_INCLUDE } from "@/lib/transactions";
 import { formatMoney, amountClass } from "@/lib/money";
 import { localDate } from "@/lib/dates";
-import type { CategoryDTO, CategoryKindValue } from "@/lib/category-shared";
+import { loadAccounts, loadCategories, loadVendors } from "@/lib/page-data";
 import { TransactionForm } from "@/components/transaction-form";
+import { TransferForm } from "@/components/transfer-form";
 import { DeleteTransactionButton } from "@/components/delete-transaction-button";
+import { Page, also } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
+const find = (id: string, userId: string) =>
+  prisma.transaction.findFirst({ where: { id, account: { userId } }, include: TRANSACTION_INCLUDE });
+
+type Found = NonNullable<Awaited<ReturnType<typeof find>>>;
+
+/** A payment a loan-linked budget line made, which follows its source transaction. */
+async function LoanPayment({ payment, userId }: { payment: Found; userId: string }) {
+  const { account, occurredAt, description } = payment;
+  const amount = Number(payment.amount);
+  const source = await find(payment.loanSourceId!, userId);
+  return (
+    <Page title="Loan payment">
+      <div className="card max-w-lg space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium">{account.name}</div>
+            <div className="text-xs text-muted">
+              {localDate(occurredAt)}
+              {also(description)}
+            </div>
+          </div>
+          <div className={`text-sm font-semibold ${amountClass(amount)}`}>
+            {formatMoney(amount, account.currency, { sign: true })}
+          </div>
+        </div>
+        <p className="text-xs text-muted">
+          This payment was added because its budget line pays down this loan. It follows the
+          transaction it came from: edit or delete that one to change it.
+        </p>
+        {source && (
+          <Link href={`/transactions/${source.id}/edit`} className="btn-ghost w-fit">
+            Open {source.account.name}
+            {also(source.category?.name)} transaction
+          </Link>
+        )}
+      </div>
+    </Page>
+  );
+}
+
 export default async function EditTransactionPage(props: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ back?: string | string[] }>;
 }) {
   const userId = await requireUserId();
   const { id } = await props.params;
-  const [transaction, accounts, categories] = await Promise.all([
-    prisma.transaction.findFirst({
-      where: { id, account: { userId } },
-      include: { account: true, category: true, vendor: true },
-    }),
-    prisma.account.findMany({
-      where: { userId, archived: false },
-      include: { loanDetails: true },
-      orderBy: { createdAt: "asc" },
-    }),
-    prisma.category.findMany({
-      where: { userId },
-      orderBy: [{ kind: "asc" }, { name: "asc" }],
-    }),
-  ]);
+  // The list's own filters and page, so saving goes back to where the user was.
+  const { back } = await props.searchParams;
+  const returnTo = typeof back === "string" && back ? `/transactions?${back}` : "/transactions";
+  const transaction = await find(id, userId);
   if (!transaction) notFound();
+  if (transaction.loanSourceId) return <LoanPayment payment={transaction} userId={userId} />;
 
-  const categoryDTOs: CategoryDTO[] = categories.map((c) => ({
-    id: c.id,
-    name: c.name,
-    kind: c.kind as CategoryKindValue,
-    parentId: c.parentId,
-    color: c.color,
-    icon: c.icon,
-    isDefault: c.isDefault,
-  }));
+  const { transferGroupId } = transaction;
+  const legs = transferGroupId
+    ? await prisma.transaction.findMany({
+        where: { transferGroupId },
+        include: { account: true },
+        orderBy: { amount: "asc" },
+      })
+    : [];
+  // An archived account still has to show up on its own transactions.
+  const used = [transaction.accountId, ...legs.map((leg) => leg.accountId)];
+  const accounts = await loadAccounts(userId, { OR: [{ archived: false }, { id: { in: used } }] });
 
-  if (transaction.loanSourceId) {
-    const source = await prisma.transaction.findUnique({
-      where: { id: transaction.loanSourceId },
-      include: { account: true, category: true },
-    });
+  if (!transferGroupId) {
     return (
-      <div className="space-y-6">
-        <h1 className="text-2xl font-bold">Loan payment</h1>
-        <div className="card max-w-lg space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-sm font-medium">{transaction.account.name}</div>
-              <div className="text-xs text-muted">
-                {localDate(transaction.occurredAt)}
-                {transaction.description ? ` · ${transaction.description}` : ""}
-              </div>
-            </div>
-            <div className={`text-sm font-semibold ${amountClass(Number(transaction.amount))}`}>
-              {formatMoney(Number(transaction.amount), transaction.account.currency, { sign: true })}
-            </div>
-          </div>
-          <p className="text-xs text-muted">
-            This payment was added because its budget line pays down this loan. It follows the
-            transaction it came from: edit or delete that one to change it.
-          </p>
-          {source && (
-            <Link
-              href={`/transactions/${source.id}/edit`}
-              className="btn-ghost w-fit"
-            >
-              Open {source.account.name}
-              {source.category ? ` · ${source.category.name}` : ""} transaction
-            </Link>
-          )}
-        </div>
-      </div>
+      <Page
+        title="Edit transaction"
+        actions={<DeleteTransactionButton transactionId={id} returnTo={returnTo} />}
+      >
+        <TransactionForm
+          accounts={accounts}
+          categories={await loadCategories(userId)}
+          vendors={await loadVendors(userId)}
+          transaction={toTransactionDTO(transaction)}
+          returnTo={returnTo}
+        />
+      </Page>
     );
   }
 
-  if (transaction.transferGroupId) {
-    const legs = await prisma.transaction.findMany({
-      where: { transferGroupId: transaction.transferGroupId },
-      include: { account: true },
-      orderBy: { amount: "asc" },
-    });
-    return (
-      <div className="space-y-6">
-        <header className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold">Transfer</h1>
-          <DeleteTransactionButton transactionId={transaction.id} isTransfer />
-        </header>
-        <div className="card max-w-lg space-y-3">
-          {legs.map((leg) => (
-            <div key={leg.id} className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-medium">{leg.account.name}</div>
-                <div className="text-xs text-muted">
-                  {localDate(leg.occurredAt)}
-                  {leg.description ? ` · ${leg.description}` : ""}
-                </div>
-              </div>
-              <div className={`text-sm font-semibold ${amountClass(Number(leg.amount))}`}>
-                {formatMoney(Number(leg.amount), leg.account.currency, { sign: true })}
-              </div>
-            </div>
-          ))}
-          <p className="text-xs text-muted">
-            Transfer legs stay linked and cannot be edited — delete the transfer and
-            recreate it to change anything.
-          </p>
-        </div>
-      </div>
-    );
-  }
-
+  const [out, into] = legs;
   return (
-    <div className="space-y-6">
-      <header className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Edit transaction</h1>
-        <DeleteTransactionButton transactionId={transaction.id} />
-      </header>
-      <TransactionForm
-        accounts={accounts.map(toAccountDTO)}
-        categories={categoryDTOs}
-        transaction={toTransactionDTO(transaction)}
-      />
-    </div>
+    <Page
+      title="Edit transfer"
+      actions={<DeleteTransactionButton transactionId={id} isTransfer returnTo={returnTo} />}
+    >
+      {legs.length === 2 ? (
+        <TransferForm
+          accounts={accounts}
+          returnTo={returnTo}
+          transfer={{
+            groupId: transferGroupId,
+            fromAccountId: out.accountId,
+            toAccountId: into.accountId,
+            amount: -Number(out.amount),
+            toAmount: Number(into.amount),
+            occurredAt: out.occurredAt.toISOString(),
+            // Left blank when it is the automatic one, so it follows a changed account.
+            description:
+              out.description === transferDescription(out.account.name, into.account.name)
+                ? null
+                : out.description,
+            notes: out.notes,
+          }}
+        />
+      ) : (
+        <p className="text-muted">
+          The other side of this transfer is missing, so it can only be deleted.
+        </p>
+      )}
+    </Page>
   );
 }

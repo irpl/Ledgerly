@@ -1,4 +1,5 @@
 // Client-safe budgeting types and the frequency-normalization rule (§5.4).
+import type { toBudgetLineDTO, toIncomeDTO } from "@/lib/budget";
 
 export const FREQUENCIES = [
   "weekly",
@@ -40,32 +41,5 @@ export function normalizedMonthly(amountMinor: number, frequency: FrequencyValue
 export const PAYMENT_METHODS = ["cash", "credit"] as const;
 export type PaymentMethodValue = (typeof PAYMENT_METHODS)[number];
 
-export type BudgetLineDTO = {
-  id: string;
-  name: string;
-  categoryId: string;
-  categoryName: string;
-  amount: number; // minor units
-  frequency: FrequencyValue;
-  paymentMethod: PaymentMethodValue;
-  fundingAccountId: string;
-  fundingAccountName: string;
-  fundingAccountCurrency: string;
-  normalizedMonthly: number; // minor units
-  active: boolean;
-  /** Loan this line's spending pays down, if any. */
-  loanAccountId: string | null;
-  loanAccountName: string | null;
-  /** True when transactions from before the link was made count too. */
-  loanCountsPast: boolean;
-  /** First due date ("YYYY-MM-DD"); later ones follow the frequency. null = not a bill. */
-  dueDate: string | null;
-  /** Text a payment's vendor or description must contain to tick the bill off. */
-  billMatch: string | null;
-};
-
-export type IncomePlanDTO = {
-  id: string;
-  label: string;
-  monthlyAmount: number; // minor units
-};
+export type BudgetLineDTO = ReturnType<typeof toBudgetLineDTO>;
+export type IncomePlanDTO = ReturnType<typeof toIncomeDTO>;

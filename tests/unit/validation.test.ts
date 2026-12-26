@@ -5,6 +5,8 @@ import {
   transferInput,
   parserRuleInput,
   budgetLineInput,
+  instant,
+  instantEnd,
 } from "@/lib/validation";
 
 describe("accountInput", () => {
@@ -104,5 +106,29 @@ describe("budget line due date", () => {
     expect(budgetLineInput.safeParse({ ...base, dueDate: "2026-02-30" }).success).toBe(false);
     expect(budgetLineInput.partial().parse({ billMatch: "" }).billMatch).toBeNull();
     expect(budgetLineInput.partial().parse({}).billMatch).toBeUndefined();
+  });
+});
+
+describe("dates", () => {
+  it("reads a bare date as local midnight, and as the end of its day for an upper bound", () => {
+    expect(instant.parse("2026-07-02")).toEqual(new Date(2026, 6, 2));
+    expect(instantEnd.parse("2026-07-02")).toEqual(new Date(2026, 6, 3));
+    // An upper bound with a time still includes that exact moment.
+    expect(+instantEnd.parse("2026-07-02T12:00:00Z")).toBe(Date.UTC(2026, 6, 2, 12) + 1);
+  });
+
+  it("refuses what isn't a date, or has a mistyped year", () => {
+    for (const text of ["", "soon", "2026-02-30", "0026-07-02", "20266-07-02"]) {
+      expect(instant.safeParse(text).success, text).toBe(false);
+    }
+  });
+});
+
+describe("amounts", () => {
+  const amount = (value: unknown) => transactionInput.shape.amount.safeParse(value);
+  it("become whole cents, at least one and never past what a number holds exactly", () => {
+    expect(amount(4512.35).data).toBe(451235n);
+    expect(amount(0.001).success).toBe(false);
+    expect(amount(1e13).success).toBe(false);
   });
 });

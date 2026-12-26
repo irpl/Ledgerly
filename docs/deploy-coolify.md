@@ -11,9 +11,9 @@ it becomes `DATABASE_URL`.
 
 Deploy this Git repo as an application. The repo ships a `Dockerfile` (Coolify
 will pick it up automatically; Nixpacks also works if you prefer). On boot the
-container runs `prisma migrate deploy` and the idempotent seed (creates/updates
-the login user from `ADMIN_EMAIL`/`ADMIN_PASSWORD` and the default categories),
-then starts Next.js on port 3000.
+container runs `prisma migrate deploy` and the idempotent seed (creates the
+login user from `ADMIN_EMAIL`/`ADMIN_PASSWORD` and the default categories on a new
+database, and leaves existing users alone), then starts Next.js on port 3000.
 
 ## 3. Environment variables
 
@@ -25,8 +25,14 @@ then starts Next.js on port 3000.
 | `INBOUND_EMAIL_SECRET` | strong random string for the email webhook |
 | `INBOUND_EMAIL_DOMAIN` | inbound mail domain (e.g. `bank.your-domain`) — shown on Settings as each user's per-user inbound address |
 | `REPORTING_CURRENCY` | `JMD` |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | admin login (seed marks this user `role=admin`) |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | admin login, email in lower case (seed marks this user `role=admin`) |
+| `ADMIN_PASSWORD_RESET` | normally unset. Locked out? Set it to `1`, deploy, sign in with `ADMIN_PASSWORD`, then remove it |
 | `AUTH_TRUST_HOST` | `true` (Auth.js behind Coolify's proxy) |
+
+**Upgrading to 0.16.0:** its migration puts every stored email in lower case. Until the new
+container takes over, the old one matches emails exactly, so sign in with the email in lower
+case. If `ADMIN_EMAIL` has capitals, change it first: an old container that restarts after the
+migration would create a second admin.
 
 ## 4. Domain + SSL
 

@@ -1,40 +1,23 @@
-import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
-import { getAdminUser } from "@/lib/current-user";
+import { adminRoute } from "@/lib/api";
 import { ROTATE_SESSIONS, unstable_update } from "@/lib/auth";
+import { found } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { adminResetPasswordInput } from "@/lib/validation";
 
-type Params = { params: Promise<{ id: string }> };
-
 /** Admin sets a user's password (e.g. onboarding or a forgotten password). */
-export async function POST(req: NextRequest, { params }: Params) {
-  const admin = await getAdminUser();
-  if (!admin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-
-  const { id } = await params;
-  const user = await prisma.user.findUnique({ where: { id } });
-  if (!user) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  const parsed = adminResetPasswordInput.safeParse(await req.json());
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? "Invalid input", issues: parsed.error.issues },
-      { status: 400 }
-    );
-  }
-
-  const passwordHash = await bcrypt.hash(parsed.data.password, 12);
-  // A reset logs the user out everywhere (e.g. a lost phone). If admins reset
-  // their own password here, their current device is re-issued and stays in.
-  if (id === admin.id) {
-    await prisma.user.update({ where: { id }, data: { passwordHash } });
-    await unstable_update(ROTATE_SESSIONS);
-  } else {
-    await prisma.user.update({
-      where: { id },
-      data: { passwordHash, sessionVersion: { increment: 1 } },
-    });
-  }
-  return NextResponse.json({ ok: true });
-}
+export const POST = adminRoute(async ({ userId: adminId, id, body }) => {
+  found(await prisma.user.findUnique({ where: { id } }), "user", id);
+  const passwordHash = await bcrypt.hash((await body(adminResetPasswordInput)).password, 12);
+  // A reset logs the user out everywhere, API tokens included (e.g. a lost phone).
+  // Admins who reset their own password here stay signed in on this device.
+  const isSelf = id === adminId;
+  await prisma.user.update({
+    where: { id },
+    data: {
+      passwordHash,
+      ...(isSelf ? {} : { sessionVersion: { increment: 1 }, apiTokens: { deleteMany: {} } }),
+    },
+  });
+  if (isSelf) await unstable_update(ROTATE_SESSIONS);
+});

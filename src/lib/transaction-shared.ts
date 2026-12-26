@@ -1,27 +1,14 @@
 // Client-safe transaction types.
+import type { loadVendors } from "@/lib/page-data";
+import type { toTransactionDTO } from "@/lib/transactions";
 
-export type TransactionDTO = {
-  id: string;
-  accountId: string;
-  accountName: string;
-  accountCurrency: string;
-  amount: number; // minor units, signed: out negative, in positive
-  occurredAt: string;
-  categoryId: string | null;
-  categoryName: string | null;
-  vendorId: string | null;
-  vendorName: string | null;
-  description: string | null;
-  notes: string | null;
-  source: "manual" | "email";
-  status: "confirmed" | "pending_review";
-  transferGroupId: string | null;
-  /** Set on a loan payment mirrored from a loan-linked budget line's transaction. */
-  loanSourceId: string | null;
-};
+export type TransactionDTO = ReturnType<typeof toTransactionDTO>;
+export type VendorSuggestion = Awaited<ReturnType<typeof loadVendors>>[number];
 
-export type VendorSuggestion = {
+/** Another transaction that looks like the same purchase as a pending one. */
+export type PossibleDuplicate = {
   id: string;
   name: string;
-  defaultCategoryId: string | null;
+  occurredAt: string;
+  status: TransactionDTO["status"];
 };

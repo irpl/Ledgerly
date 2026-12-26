@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
-import { recomputeBalance } from "@/lib/accounts";
+import { recomputeBalances } from "@/lib/accounts";
 
-describe("recomputeBalance", () => {
+describe("recomputeBalances", () => {
   beforeEach(resetDb);
   afterAll(() => prisma.$disconnect());
 
@@ -28,7 +28,7 @@ describe("recomputeBalance", () => {
         { accountId: account.id, amount: 175_000n, occurredAt: new Date(), status: "confirmed" },
       ],
     });
-    await recomputeBalance(account.id);
+    await prisma.$transaction((tx) => recomputeBalances(tx, [account.id]));
     const fresh = await prisma.account.findUniqueOrThrow({ where: { id: account.id } });
     expect(fresh.currentBalance).toBe(15_000_000n - 541_250n + 175_000n);
   });
@@ -43,7 +43,7 @@ describe("recomputeBalance", () => {
         status: "pending_review",
       },
     });
-    await recomputeBalance(account.id);
+    await prisma.$transaction((tx) => recomputeBalances(tx, [account.id]));
     const fresh = await prisma.account.findUniqueOrThrow({ where: { id: account.id } });
     expect(fresh.currentBalance).toBe(10_000_000n);
   });
@@ -53,7 +53,7 @@ describe("recomputeBalance", () => {
     await prisma.transaction.create({
       data: { accountId: account.id, amount: 4_500_000n, occurredAt: new Date(), status: "confirmed" },
     });
-    await recomputeBalance(account.id);
+    await prisma.$transaction((tx) => recomputeBalances(tx, [account.id]));
     const fresh = await prisma.account.findUniqueOrThrow({ where: { id: account.id } });
     expect(fresh.currentBalance).toBe(-2_495_500_000n);
   });

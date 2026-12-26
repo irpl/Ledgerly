@@ -1,33 +1,23 @@
-import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/current-user";
-import { toAccountDTO } from "@/lib/accounts";
+import { loadAccounts } from "@/lib/page-data";
 import { TransferForm } from "@/components/transfer-form";
+import { Page } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
 export default async function NewTransferPage(props: {
   searchParams: Promise<{ from?: string; to?: string }>;
 }) {
-  const userId = await requireUserId();
-  const searchParams = await props.searchParams;
-  const accounts = await prisma.account.findMany({
-    where: { userId, archived: false },
-    include: { loanDetails: true },
-    orderBy: { createdAt: "asc" },
-  });
+  const accounts = await loadAccounts(await requireUserId());
+  const { from, to } = await props.searchParams;
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold">New transfer</h1>
+    <Page title="New transfer">
       {accounts.length < 2 ? (
         <p className="text-muted">You need at least two accounts to make a transfer.</p>
       ) : (
-        <TransferForm
-          accounts={accounts.map(toAccountDTO)}
-          initialFromId={searchParams.from}
-          initialToId={searchParams.to}
-        />
+        <TransferForm accounts={accounts} initialFromId={from} initialToId={to} />
       )}
-    </div>
+    </Page>
   );
 }

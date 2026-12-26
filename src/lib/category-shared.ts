@@ -1,4 +1,5 @@
 // Client-safe category types and constants.
+import type { loadCategories } from "@/lib/page-data";
 
 export const CATEGORY_KINDS = ["expense", "income", "both"] as const;
 export type CategoryKindValue = (typeof CATEGORY_KINDS)[number];
@@ -9,16 +10,7 @@ export const CATEGORY_KIND_LABELS: Record<CategoryKindValue, string> = {
   both: "Both",
 };
 
-export type CategoryDTO = {
-  id: string;
-  name: string;
-  kind: CategoryKindValue;
-  parentId: string | null;
-  color: string | null;
-  icon: string | null;
-  isDefault: boolean;
-  transactionCount?: number;
-};
+export type CategoryDTO = Awaited<ReturnType<typeof loadCategories>>[number];
 
 /** Preset palette tuned for the dark surface. */
 export const CATEGORY_COLORS = [

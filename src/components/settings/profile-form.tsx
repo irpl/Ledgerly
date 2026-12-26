@@ -1,75 +1,30 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Field, SaveForm } from "@/components/fields";
+import { useForm } from "@/components/use-form";
 
-export function ProfileForm({
-  initialEmail,
-  initialDisplayName,
-}: {
-  initialEmail: string;
-  initialDisplayName: string | null;
-}) {
-  const router = useRouter();
-  const [email, setEmail] = useState(initialEmail);
-  const [displayName, setDisplayName] = useState(initialDisplayName ?? "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+export function ProfileForm({ email, displayName }: { email: string; displayName: string | null }) {
+  const form = useForm("profile", { email, name: displayName ?? "" });
+  const { values, bind, run } = form;
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    setSaved(false);
-    const res = await fetch("/api/me", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: email.trim(), displayName: displayName.trim() || null }),
-    });
-    setBusy(false);
-    if (!res.ok) {
-      const data = await res.json().catch(() => null);
-      setError(data?.error ?? "Could not save profile.");
-      return;
-    }
-    setSaved(true);
-    router.refresh();
-  }
+  const save = () =>
+    run(
+      "/api/me",
+      "PATCH",
+      { email: values.email.trim(), displayName: values.name.trim() || null },
+      "Could not save profile."
+    );
 
   return (
-    <form onSubmit={handleSubmit} className="card max-w-lg space-y-4">
-      <div>
-        <label className="label" htmlFor="profile-name">
-          Display name
-        </label>
-        <input
-          id="profile-name"
-          className="input"
-          value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
-          placeholder="e.g. Jan"
-          maxLength={100}
-        />
-      </div>
-      <div>
-        <label className="label" htmlFor="profile-email">
-          Email (login)
-        </label>
-        <input
-          id="profile-email"
-          className="input"
-          type="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-      </div>
-      {error && <p className="text-sm text-danger">{error}</p>}
-      {saved && <p className="text-sm text-secondary">Saved.</p>}
-      <button type="submit" className="btn-primary" disabled={busy}>
-        {busy ? "Saving…" : "Save profile"}
-      </button>
-    </form>
+    <SaveForm
+      form={form}
+      save={save}
+      label="Save profile"
+      saved="Saved."
+      className="card max-w-lg space-y-4"
+    >
+      <Field label="Display name" placeholder="e.g. Jan" maxLength={100} {...bind("name")} />
+      <Field label="Email (login)" type="email" required {...bind("email")} />
+    </SaveForm>
   );
 }

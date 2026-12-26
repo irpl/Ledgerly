@@ -1,8 +1,20 @@
-import NextAuth from "next-auth";
+import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { authConfig } from "@/lib/auth.config";
+import { createRateLimiter } from "@/lib/rate-limit";
+
+/** Failed or not, 20 tries per email every 15 minutes; a successful sign-in resets it. */
+const loginLimiter = createRateLimiter(20, 15 * 60_000);
+
+/** The login page reads this `code` to explain the refusal. */
+class TooManyAttempts extends CredentialsSignin {
+  code = "too_many_attempts";
+}
+
+/** Checked when no user matches, so an unknown email takes as long as a wrong password. */
+const NO_USER_HASH = "$2b$12$cUr143zY/BqrzmhU.uMgP.lI9hyH2ND5v1dA0Y7UL8Rbx9hVTFmtS";
 
 /** Payload for unstable_update that logs out every other device (see jwt callback). */
 export const ROTATE_SESSIONS = { rotate: true } as unknown as Parameters<
@@ -39,15 +51,20 @@ export const { handlers, auth, signIn, signOut, unstable_update } = NextAuth({
         password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
-        const email = typeof credentials?.email === "string" ? credentials.email : "";
+        // Stored emails are always lower case.
+        const email =
+          typeof credentials?.email === "string"
+            ? credentials.email.trim().toLowerCase().slice(0, 320)
+            : "";
         const password = typeof credentials?.password === "string" ? credentials.password : "";
         if (!email || !password) return null;
 
-        const user = await prisma.user.findUnique({ where: { email } });
-        if (!user) return null;
+        if (loginLimiter.hit(email)) throw new TooManyAttempts();
 
-        const valid = await bcrypt.compare(password, user.passwordHash);
-        if (!valid) return null;
+        const user = await prisma.user.findUnique({ where: { email } });
+        const valid = await bcrypt.compare(password, user?.passwordHash ?? NO_USER_HASH);
+        if (!user || !valid) return null;
+        loginLimiter.clear(email);
 
         return {
           id: user.id,

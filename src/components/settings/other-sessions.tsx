@@ -1,26 +1,14 @@
 "use client";
 
-import { useState } from "react";
 import { LogOut } from "lucide-react";
+import { FormError } from "@/components/fields";
+import { Button } from "@/components/ui";
+import { useSend } from "@/components/use-form";
 
 export function OtherSessions() {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
-
-  async function handleClick() {
-    setBusy(true);
-    setError(null);
-    setDone(false);
-    const res = await fetch("/api/me/sessions", { method: "DELETE" });
-    setBusy(false);
-    if (!res.ok) {
-      const data = await res.json().catch(() => null);
-      setError(data?.error ?? "Could not log out other devices.");
-      return;
-    }
-    setDone(true);
-  }
+  const { busy, done, error, run } = useSend({ refresh: false });
+  const logOut = () =>
+    run("/api/me/sessions", "DELETE", undefined, "Could not log out other devices.");
 
   return (
     <div className="card max-w-lg space-y-3">
@@ -28,12 +16,11 @@ export function OtherSessions() {
         Signs out every other browser and phone where you are logged in. This device stays
         signed in. Claude / MCP tokens are not affected; revoke those above.
       </p>
-      {error && <p className="text-sm text-danger">{error}</p>}
-      {done && <p className="text-sm text-secondary">Other devices have been logged out.</p>}
-      <button type="button" className="btn-ghost" onClick={handleClick} disabled={busy}>
-        <LogOut size={16} aria-hidden />
+      <FormError error={error} />
+      {done && <p role="status" className="text-sm text-secondary">Other devices have been logged out.</p>}
+      <Button icon={LogOut} className="btn-ghost" onClick={logOut} disabled={busy}>
         {busy ? "Logging out…" : "Log out other devices"}
-      </button>
+      </Button>
     </div>
   );
 }

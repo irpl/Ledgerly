@@ -1,13 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
-import {
-  CATEGORICAL_SLOTS,
-  OTHER_COLOR,
-  GRID_COLOR,
-  TOOLTIP_BG,
-  SURFACE_COLOR,
-} from "@/lib/chart-colors";
+import { tooltip } from "@/components/charts/shared";
+import { CATEGORICAL_SLOTS, OTHER_COLOR, SURFACE_COLOR } from "@/lib/chart-colors";
 import { minorToMajor, formatMoney } from "@/lib/money";
 import type { CategorySpend } from "@/lib/analytics";
 
@@ -16,43 +12,35 @@ const MAX_SLICES = 7; // ≤8 classes total incl. "Other"; never generate more h
 export function CategoryDonut({
   data,
   currency,
+  linkQuery,
 }: {
   data: CategorySpend[];
   currency: string;
+  /** Transactions-page filter matching `data`; each category links to its transactions. */
+  linkQuery: string;
 }) {
-  const top = data.slice(0, MAX_SLICES);
-  const tail = data.slice(MAX_SLICES);
-  const otherTotal = tail.reduce((sum, d) => sum + d.spent, 0);
-
   // Slots are assigned in a stable order (alphabetical by name), not by rank,
   // so a category keeps its hue as spend changes.
-  const alphabetical = [...top].sort((a, b) => a.name.localeCompare(b.name));
-  const slotByKey = new Map(alphabetical.map((d, i) => [d.categoryId ?? d.name, i]));
-
-  const slices = [
-    ...alphabetical.map((d) => ({
+  const slices: { name: string; href?: string; spent: number; color: string }[] = data
+    .slice(0, MAX_SLICES)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((d, i) => ({
       name: d.name,
-      value: minorToMajor(d.spent),
-      minor: d.spent,
-      color: CATEGORICAL_SLOTS[slotByKey.get(d.categoryId ?? d.name) ?? 0],
-    })),
-    ...(otherTotal > 0
-      ? [{ name: "Other", value: minorToMajor(otherTotal), minor: otherTotal, color: OTHER_COLOR }]
-      : []),
-  ];
-  const total = slices.reduce((sum, s) => sum + s.minor, 0);
-
-  if (slices.length === 0) {
-    return <p className="text-sm text-muted">No spending in this period.</p>;
-  }
+      href: `/transactions?${linkQuery}&category=${d.categoryId ?? "none"}`,
+      spent: d.spent,
+      color: CATEGORICAL_SLOTS[i],
+    }));
+  const other = data.slice(MAX_SLICES).reduce((sum, d) => sum + d.spent, 0);
+  if (other > 0) slices.push({ name: "Other", spent: other, color: OTHER_COLOR });
+  const total = slices.reduce((sum, s) => sum + s.spent, 0);
 
   return (
     <div className="flex flex-col items-center gap-4">
-      <div className="h-44 w-44 shrink-0" role="img" aria-label={`Spending by category (${currency})`}>
+      <div className="h-44 w-44 shrink-0">
         <ResponsiveContainer width="100%" height="100%">
-          <PieChart>
+          <PieChart aria-label={`Spending by category (${currency})`}>
             <Pie
-              data={slices}
+              data={slices.map((s) => ({ name: s.name, value: minorToMajor(s.spent) }))}
               dataKey="value"
               nameKey="name"
               innerRadius="62%"
@@ -65,22 +53,7 @@ export function CategoryDonut({
                 <Cell key={s.name} fill={s.color} />
               ))}
             </Pie>
-            <Tooltip
-              contentStyle={{
-                background: TOOLTIP_BG,
-                border: `1px solid ${GRID_COLOR}`,
-                borderRadius: 8,
-                color: "#f1f5f9",
-                fontSize: 12,
-              }}
-              formatter={(value) =>
-                new Intl.NumberFormat("en-JM", {
-                  style: "currency",
-                  currency,
-                  currencyDisplay: "narrowSymbol",
-                }).format(Number(value ?? 0))
-              }
-            />
+            <Tooltip {...tooltip(currency)} />
           </PieChart>
         </ResponsiveContainer>
       </div>
@@ -94,12 +67,21 @@ export function CategoryDonut({
                 style={{ backgroundColor: s.color }}
                 aria-hidden
               />
-              <span className="truncate">{s.name}</span>
+              {s.href ? (
+                <Link
+                  href={s.href}
+                  className="truncate cursor-pointer hover:text-secondary hover:underline transition-colors duration-150"
+                >
+                  {s.name}
+                </Link>
+              ) : (
+                <span className="truncate">{s.name}</span>
+              )}
             </span>
             <span className="amount text-muted shrink-0">
-              {formatMoney(s.minor, currency)}
+              {formatMoney(s.spent, currency)}
               <span className="ml-1.5 text-xs">
-                {total > 0 ? `${Math.round((s.minor / total) * 100)}%` : ""}
+                {total > 0 && `${Math.round((s.spent / total) * 100)}%`}
               </span>
             </span>
           </li>

@@ -25,3 +25,15 @@ export function localTime(value: Date | string = new Date()): string {
 export function localInputsToISO(date: string, time: string): string {
   return new Date(`${date}T${time}:00`).toISOString();
 }
+
+/**
+ * Local midnight at the start of a "YYYY-MM-DD" date, `addDays` later (1 gives
+ * the exclusive end of that day). Null when it isn't a real date.
+ */
+export function localDayStart(date: string, addDays = 0): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return null;
+  const [year, month, day] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+  if (localDate(new Date(year, month, day)) !== date) return null;
+  return new Date(year, month, day + addDays);
+}

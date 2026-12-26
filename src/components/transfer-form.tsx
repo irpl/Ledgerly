@@ -1,226 +1,118 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import type { AccountDTO } from "@/lib/account-shared";
-import { localDate, localInputsToISO, localTime } from "@/lib/dates";
+import { minorToMajor } from "@/lib/money";
+import { AMOUNT, Field, SaveForm, SelectField, accountOptions, positiveAmount } from "@/components/fields";
+import { DateTimeFields, NoteFields, entryBody, entryValues } from "@/components/entry-fields";
+import { useForm } from "@/components/use-form";
 
-function nowLocal() {
-  return { date: localDate(), time: localTime() };
-}
+type EditableTransfer = {
+  groupId: string;
+  fromAccountId: string;
+  toAccountId: string;
+  /** Positive minor units leaving the source, and arriving at the destination. */
+  amount: number;
+  toAmount: number;
+  occurredAt: string;
+  description: string | null;
+  notes: string | null;
+};
 
 export function TransferForm({
   accounts,
   initialFromId,
   initialToId,
+  transfer,
+  returnTo = "/transactions",
 }: {
   accounts: AccountDTO[];
   initialFromId?: string;
   initialToId?: string;
+  /** Set to edit an existing transfer instead of making a new one. */
+  transfer?: EditableTransfer;
+  /** Page to go to after saving. */
+  returnTo?: string;
 }) {
   const router = useRouter();
-  const initial = nowLocal();
+  // An account that can't be picked (archived, say) must not be sent unseen.
+  const listed = (id?: string) => accounts.find((a) => a.id === id)?.id;
+  const otherThan = (id?: string) => accounts.find((a) => a.id !== id)?.id ?? "";
+  const fromId = listed(transfer?.fromAccountId ?? initialFromId);
+  const toId = listed(transfer?.toAccountId ?? initialToId);
 
-  const [fromAccountId, setFromAccountId] = useState(
-    initialFromId ?? accounts.find((a) => a.id !== initialToId)?.id ?? ""
+  const form = useForm(
+    "tf",
+    {
+      from: fromId ?? otherThan(toId),
+      to: toId ?? otherThan(fromId ?? accounts[0]?.id),
+      amount: transfer ? String(minorToMajor(transfer.amount)) : "",
+      "to-amount": transfer ? String(minorToMajor(transfer.toAmount)) : "",
+      ...entryValues(transfer),
+    },
+    { to: returnTo }
   );
-  const [toAccountId, setToAccountId] = useState(
-    initialToId ?? accounts.find((a) => a.id !== (initialFromId ?? accounts[0]?.id))?.id ?? ""
-  );
-  const [amountStr, setAmountStr] = useState("");
-  const [toAmountStr, setToAmountStr] = useState("");
-  const [date, setDate] = useState(initial.date);
-  const [time, setTime] = useState(initial.time);
-  const [description, setDescription] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { values, bind, fail, run } = form;
+  const from = accounts.find((a) => a.id === values.from);
+  const to = accounts.find((a) => a.id === values.to);
+  const converts = from?.currency !== to?.currency;
 
-  const from = accounts.find((a) => a.id === fromAccountId);
-  const to = accounts.find((a) => a.id === toAccountId);
-  const crossCurrency = !!from && !!to && from.currency !== to.currency;
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    const amount = parseFloat(amountStr);
-    if (Number.isNaN(amount) || amount <= 0) {
-      setError("Amount must be a positive number.");
-      return;
-    }
-    if (fromAccountId === toAccountId) {
-      setError("Source and destination must differ.");
-      return;
-    }
-    let toAmount: number | null = null;
-    if (crossCurrency) {
-      toAmount = parseFloat(toAmountStr);
-      if (Number.isNaN(toAmount) || toAmount <= 0) {
-        setError(`Enter the amount received in ${to?.currency}.`);
-        return;
-      }
-    }
-    setSaving(true);
-    const res = await fetch("/api/transfers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        fromAccountId,
-        toAccountId,
-        amount,
-        toAmount,
-        occurredAt: localInputsToISO(date, time),
-        description: description || null,
-      }),
-    });
-    setSaving(false);
-    if (!res.ok) {
-      const data = await res.json().catch(() => null);
-      setError(data?.error ?? "Something went wrong.");
-      return;
-    }
-    router.push("/transactions");
-    router.refresh();
+  function save() {
+    const amount = positiveAmount(values.amount);
+    if (!amount) return fail("Amount must be a positive number.");
+    if (from === to) return fail("Source and destination must differ.");
+    const toAmount = converts ? positiveAmount(values["to-amount"]) : null;
+    if (converts && !toAmount) return fail(`Enter the amount received in ${to?.currency}.`);
+    return run(
+      transfer ? `/api/transfers/${transfer.groupId}` : "/api/transfers",
+      transfer ? "PUT" : "POST",
+      { fromAccountId: values.from, toAccountId: values.to, amount, toAmount, ...entryBody(values) },
+      "Something went wrong."
+    );
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4 max-w-lg">
+    <SaveForm
+      form={form}
+      save={save}
+      label={transfer ? "Save changes" : "Transfer"}
+      onCancel={() => router.back()}
+      button="px-5"
+      className="space-y-4 max-w-lg"
+    >
       <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
-        <div>
-          <label htmlFor="tf-from" className="label">
-            From
-          </label>
-          <select
-            id="tf-from"
-            value={fromAccountId}
-            onChange={(e) => setFromAccountId(e.target.value)}
-            className="input"
-            required
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} ({a.currency})
-              </option>
-            ))}
-          </select>
-        </div>
+        <SelectField label="From" required list={accountOptions(accounts)} {...bind("from")} />
         <ArrowRight size={18} className="mb-2.5 text-muted" aria-hidden />
-        <div>
-          <label htmlFor="tf-to" className="label">
-            To
-          </label>
-          <select
-            id="tf-to"
-            value={toAccountId}
-            onChange={(e) => setToAccountId(e.target.value)}
-            className="input"
-            required
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} ({a.currency})
-              </option>
-            ))}
-          </select>
-        </div>
+        <SelectField label="To" required list={accountOptions(accounts)} {...bind("to")} />
       </div>
 
       <div className="grid grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="tf-amount" className="label">
-            Amount{from ? ` (${from.currency})` : ""}
-          </label>
-          <input
-            id="tf-amount"
-            type="number"
-            step="0.01"
+        <Field
+          label={`Amount (${from?.currency})`}
+          min="0.01"
+          required
+          {...AMOUNT}
+          {...bind("amount")}
+        />
+        {converts && (
+          <Field
+            label={`Received (${to?.currency})`}
             min="0.01"
-            inputMode="decimal"
             required
-            value={amountStr}
-            onChange={(e) => setAmountStr(e.target.value)}
-            className="input amount"
-            placeholder="0.00"
+            {...AMOUNT}
+            {...bind("to-amount")}
           />
-        </div>
-        {crossCurrency && (
-          <div>
-            <label htmlFor="tf-to-amount" className="label">
-              Received ({to?.currency})
-            </label>
-            <input
-              id="tf-to-amount"
-              type="number"
-              step="0.01"
-              min="0.01"
-              inputMode="decimal"
-              required
-              value={toAmountStr}
-              onChange={(e) => setToAmountStr(e.target.value)}
-              className="input amount"
-              placeholder="0.00"
-            />
-          </div>
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-4">
-        <div>
-          <label htmlFor="tf-date" className="label">
-            Date
-          </label>
-          <input
-            id="tf-date"
-            type="date"
-            required
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="input"
-          />
-        </div>
-        <div>
-          <label htmlFor="tf-time" className="label">
-            Time
-          </label>
-          <input
-            id="tf-time"
-            type="time"
-            required
-            value={time}
-            onChange={(e) => setTime(e.target.value)}
-            className="input"
-          />
-        </div>
-      </div>
-
-      <div>
-        <label htmlFor="tf-description" className="label">
-          Description
-        </label>
-        <input
-          id="tf-description"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          className="input"
-          placeholder="e.g. Credit card payment"
-        />
-      </div>
+      <DateTimeFields bind={bind} />
+      <NoteFields bind={bind} placeholder="e.g. Credit card payment" />
 
       <p className="text-xs text-muted">
         A transfer records two linked entries — money out of the source and into the
         destination — and is excluded from income/expense totals.
       </p>
-
-      {error && <p className="text-sm text-negative">{error}</p>}
-
-      <div className="flex gap-3">
-        <button type="submit" disabled={saving} className="btn-primary px-5">
-          {saving ? "Saving…" : "Transfer"}
-        </button>
-        <button type="button" onClick={() => router.back()} className="btn-ghost px-5">
-          Cancel
-        </button>
-      </div>
-    </form>
+    </SaveForm>
   );
 }

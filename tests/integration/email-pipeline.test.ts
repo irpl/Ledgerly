@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
-import { applyParserRules, lostParseRace } from "@/lib/email-parser";
+import { applyParserRules, reparseEmail } from "@/lib/email-parser";
 
 const BODY_PATTERN = String.raw`(?<direction>debited|credited).*?(?<amount>[\d,]+\.\d{2}).*?at (?<merchant>.+?) on (?<date>\d{2}-\w{3}-\d{4})`;
 
@@ -62,6 +62,44 @@ describe("applyParserRules (spec §5.5 pipeline)", () => {
     const fresh = await prisma.rawEmail.findUniqueOrThrow({ where: { id: email.id } });
     expect(fresh.parseStatus).toBe("parsed");
     expect(fresh.createdTransactionId).toBe(txn.id);
+  });
+
+  it("fills in the category last used with the merchant, unless it is for income", async () => {
+    const account = await makeAccount();
+    await prisma.parserRule.create({
+      data: {
+        userId: user.id,
+        name: "NCB",
+        senderMatch: "jncb.com",
+        bodyPattern: BODY_PATTERN,
+        accountId: account.id,
+        defaultDirection: "outflow",
+      },
+    });
+    const remember = async (name: string, kind: "expense" | "income") => {
+      const category = await prisma.category.create({ data: { userId: user.id, name, kind } });
+      await prisma.vendor.create({
+        data: {
+          userId: user.id,
+          name,
+          nameNormalized: name.toLowerCase(),
+          defaultCategoryId: category.id,
+        },
+      });
+      return category.id;
+    };
+    const groceries = await remember("HI-LO", "expense");
+    await remember("ACME", "income");
+    const parsedCategory = async (merchant: string) => {
+      const outcome = await applyParserRules(
+        await makeEmail(`Your account was debited JMD 10.00 at ${merchant} on 02-Jul-2026.`)
+      );
+      if (outcome.status !== "parsed") throw new Error(outcome.status);
+      return (await prisma.transaction.findUniqueOrThrow({ where: { id: outcome.transactionId } }))
+        .categoryId;
+    };
+    expect(await parsedCategory("HI-LO")).toBe(groceries);
+    expect(await parsedCategory("ACME")).toBeNull();
   });
 
   it("signs credits positive from the direction group", async () => {
@@ -268,35 +306,35 @@ describe("applyParserRules (spec §5.5 pipeline)", () => {
     });
   });
 
-  describe("lostParseRace", () => {
-    it("recognises the unique-rawEmailId rejection when another parse already won", async () => {
-      const account = await makeAccount();
-      await prisma.parserRule.create({
+  describe("reparseEmail", () => {
+    const rule = (accountId: string) =>
+      prisma.parserRule.create({
         data: {
           userId: user.id,
           name: "NCB",
           senderMatch: "jncb.com",
           bodyPattern: BODY_PATTERN,
-          accountId: account.id,
+          accountId,
           defaultDirection: "outflow",
         },
       });
-      const email = await makeEmail("debited JMD 100.00 at X on 01-Jan-2026");
-      // The winning re-parse, finished after the loser read the email.
-      await applyParserRules(email);
 
-      const error = await applyParserRules(email).then(
-        () => null,
-        (e: unknown) => e
+    it("creates one transaction however many times it runs at once", async () => {
+      await rule((await makeAccount()).id);
+      const { id } = await makeEmail("debited JMD 100.00 at X on 01-Jan-2026");
+      const runs = await Promise.allSettled(
+        Array.from({ length: 4 }, () => reparseEmail({ id, userId: user.id }))
       );
-      expect(error).not.toBeNull();
-      expect(await lostParseRace(error, email.id)).toBe(true);
+      const refused = runs.filter((r) => r.status === "rejected");
+      expect(refused).toHaveLength(3);
+      for (const { reason } of refused) expect(reason).toMatchObject({ status: 409 });
       expect(await prisma.transaction.count()).toBe(1);
     });
 
-    it("leaves every other error to the caller", async () => {
-      const email = await makeEmail("whatever");
-      expect(await lostParseRace(new Error("boom"), email.id)).toBe(false);
+    it("treats another user's email as missing", async () => {
+      const { id } = await makeEmail("debited JMD 100.00 at X on 01-Jan-2026");
+      const stranger = await createTestUser();
+      await expect(reparseEmail({ id, userId: stranger.id })).rejects.toMatchObject({ status: 404 });
     });
   });
 });

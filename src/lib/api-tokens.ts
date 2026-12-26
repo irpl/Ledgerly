@@ -6,9 +6,6 @@
 import { createHash, randomBytes } from "crypto";
 import { prisma } from "@/lib/prisma";
 import type { ApiTokenScope } from "@/generated/prisma/client";
-import type { ApiTokenSummary } from "@/lib/api-token-shared";
-
-export type { ApiTokenSummary };
 
 /** Marks a Ledgerly token in logs and secret scanners. */
 export const TOKEN_PREFIX = "ldg_";
@@ -25,34 +22,13 @@ export function generateToken(): string {
   return TOKEN_PREFIX + randomBytes(32).toString("base64url");
 }
 
-export function toApiTokenSummary(token: {
-  id: string;
-  name: string;
-  prefix: string;
-  scope: ApiTokenScope;
-  expiresAt: Date | null;
-  lastUsedAt: Date | null;
-  createdAt: Date;
-}): ApiTokenSummary {
-  return {
-    id: token.id,
-    name: token.name,
-    prefix: token.prefix,
-    scope: token.scope,
-    expiresAt: token.expiresAt?.toISOString() ?? null,
-    expired: token.expiresAt !== null && token.expiresAt.getTime() <= Date.now(),
-    lastUsedAt: token.lastUsedAt?.toISOString() ?? null,
-    createdAt: token.createdAt.toISOString(),
-  };
-}
-
 /** Mint a token. The returned `token` is the only time the secret is readable. */
 export async function createApiToken(
   userId: string,
   input: { name: string; scope: ApiTokenScope; expiresAt?: Date | null }
-): Promise<{ token: string; summary: ApiTokenSummary }> {
+) {
   const token = generateToken();
-  const created = await prisma.apiToken.create({
+  const { id } = await prisma.apiToken.create({
     data: {
       userId,
       name: input.name,
@@ -62,21 +38,15 @@ export async function createApiToken(
       expiresAt: input.expiresAt ?? null,
     },
   });
-  return { token, summary: toApiTokenSummary(created) };
+  return { id, token };
 }
-
-export type AuthenticatedToken = {
-  tokenId: string;
-  userId: string;
-  scope: ApiTokenScope;
-};
 
 /**
  * Resolve a bearer token to its owner, or null when it is unknown, revoked
  * (deleted), or past its expiry. Lookup is by hash, so the untrusted input is
  * never compared against a stored secret.
  */
-export async function authenticateToken(raw: string): Promise<AuthenticatedToken | null> {
+export async function authenticateToken(raw: string) {
   const token = raw.trim();
   if (!token.startsWith(TOKEN_PREFIX)) return null;
 
@@ -84,8 +54,7 @@ export async function authenticateToken(raw: string): Promise<AuthenticatedToken
     where: { tokenHash: hashToken(token) },
     select: { id: true, userId: true, scope: true, expiresAt: true },
   });
-  if (!record) return null;
-  if (record.expiresAt && record.expiresAt.getTime() <= Date.now()) return null;
+  if (!record || (record.expiresAt && record.expiresAt <= new Date())) return null;
 
   return { tokenId: record.id, userId: record.userId, scope: record.scope };
 }

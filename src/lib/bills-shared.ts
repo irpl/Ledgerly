@@ -116,10 +116,8 @@ export function billSchedule(input: {
   /** Due dates ticked off by hand. */
   marks: number[];
   today: number;
-  leadDays?: number;
 }): BillSchedule {
   const { firstDay, frequency, today } = input;
-  const leadDays = input.leadDays ?? BILL_LEAD_DAYS;
   const period = maxPeriodDays(frequency);
   const grace = Math.min(7, Math.floor(period / 4));
   const opensAfter = occurrence(firstDay, frequency, -1) + grace;
@@ -128,7 +126,7 @@ export function billSchedule(input: {
     .filter((p) => p.day > opensAfter)
     .sort((a, b) => a.day - b.day || a.id.localeCompare(b.id));
   const lastPayment = payments.length > 0 ? payments[payments.length - 1].day : today;
-  const horizon = Math.max(today + leadDays, lastPayment + period);
+  const horizon = Math.max(today + BILL_LEAD_DAYS, lastPayment + period);
 
   const occurrences: BillOccurrence[] = [];
   for (let k = 0; k < 5000; k++) {
@@ -157,7 +155,7 @@ export function billSchedule(input: {
     occurrences,
     nextUnpaid: unpaid[0].day,
     due: unpaid
-      .filter((o) => o.day <= today + leadDays)
+      .filter((o) => o.day <= today + BILL_LEAD_DAYS)
       .map((o) => ({ day: o.day, overdue: o.day < today })),
   };
 }

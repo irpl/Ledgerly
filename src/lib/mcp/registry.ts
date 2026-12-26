@@ -1,128 +1,61 @@
 // The MCP tool catalog: every tool the server exposes, plus the JSON Schema
-// the client sees. Adding a tool means adding it to TOOLS — nothing else.
+// the client sees. Adding a tool means adding it to its file's list — nothing else.
 import { z } from "zod";
 import type { McpTool } from "@/lib/mcp/types";
-import * as accounts from "@/lib/mcp/tools/accounts";
-import * as transactions from "@/lib/mcp/tools/transactions";
-import * as categories from "@/lib/mcp/tools/categories";
-import * as budget from "@/lib/mcp/tools/budget";
-import * as insights from "@/lib/mcp/tools/insights";
-import * as emailRules from "@/lib/mcp/tools/email-rules";
-import * as profile from "@/lib/mcp/tools/profile";
+import { accountTools } from "@/lib/mcp/tools/accounts";
+import { budgetTools } from "@/lib/mcp/tools/budget";
+import { categoryTools } from "@/lib/mcp/tools/categories";
+import { emailTools } from "@/lib/mcp/tools/email";
+import { insightTools } from "@/lib/mcp/tools/insights";
+import { profileTools } from "@/lib/mcp/tools/profile";
+import { transactionTools } from "@/lib/mcp/tools/transactions";
 
 export const TOOLS: McpTool[] = [
-  // Orientation
-  profile.getProfile,
-  insights.getFinancialOverview,
-
-  // Accounts
-  accounts.listAccounts,
-  accounts.getAccount,
-  accounts.createAccount,
-  accounts.updateAccount,
-  accounts.setAccountArchived,
-
-  // Transactions
-  transactions.listTransactions,
-  transactions.getTransaction,
-  transactions.createTransaction,
-  transactions.updateTransaction,
-  transactions.deleteTransaction,
-  transactions.createTransfer,
-
-  // Categories & vendors
-  categories.listCategories,
-  categories.createCategory,
-  categories.updateCategory,
-  categories.deleteCategory,
-  categories.listVendors,
-
-  // Budget & income plan
-  budget.listBudgetLines,
-  budget.createBudgetLine,
-  budget.updateBudgetLine,
-  budget.deleteBudgetLine,
-  budget.listBills,
-  budget.getIncomePlan,
-  budget.addIncomePlanEntry,
-  budget.updateIncomePlanEntry,
-  budget.deleteIncomePlanEntry,
-  budget.getBudgetVsActual,
-
-  // Reporting
-  insights.getLiabilities,
-  insights.getBalanceHistory,
-
-  // Email ingestion
-  transactions.listReviewQueue,
-  transactions.confirmTransaction,
-  transactions.reparseEmail,
-  emailRules.listParserRules,
-  emailRules.createParserRule,
-  emailRules.updateParserRule,
-  emailRules.deleteParserRule,
-
-  // Preferences
-  profile.updateProfile,
+  ...profileTools,
+  ...insightTools,
+  ...accountTools,
+  ...transactionTools,
+  ...categoryTools,
+  ...budgetTools,
+  ...emailTools,
 ];
 
-const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
-
 export function findTool(name: string): McpTool | undefined {
-  return BY_NAME.get(name);
+  return TOOLS.find((tool) => tool.name === name);
 }
-
-export type ToolDescriptor = {
-  name: string;
-  title: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  annotations: {
-    title: string;
-    readOnlyHint: boolean;
-    destructiveHint: boolean;
-    idempotentHint: boolean;
-    /** This server only ever touches the user's own ledger. */
-    openWorldHint: false;
-  };
-};
 
 /**
  * Zod → JSON Schema for the wire. `io: "input"` describes what the client must
  * send (before defaults and transforms are applied); `unrepresentable: "any"`
  * keeps a schema that cannot be expressed in JSON Schema from breaking
- * tools/list — it degrades to an unconstrained value instead.
+ * tools/list — it degrades to an unconstrained value instead. The meta-schema
+ * pointer is noise to a client, so it is dropped.
  */
-function toInputSchema(tool: McpTool): Record<string, unknown> {
-  const schema = z.toJSONSchema(tool.inputSchema, {
-    io: "input",
-    unrepresentable: "any",
-  }) as Record<string, unknown>;
-  // Clients read the schema straight from tools/list; the meta-schema pointer
-  // is noise there, and object-shaped input is required by the spec.
-  delete schema.$schema;
-  if (!schema.type) schema.type = "object";
-  if (!schema.properties) schema.properties = {};
-  return schema;
+function toInputSchema(schema: z.ZodType) {
+  const json = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
+  delete json.$schema;
+  return { type: "object", properties: {}, ...json };
 }
 
-export function describeTool(tool: McpTool): ToolDescriptor {
+export function describeTool({ name, title, description, inputSchema, ...tool }: McpTool) {
+  const readOnlyHint = tool.readOnly ?? false;
   return {
-    name: tool.name,
-    title: tool.title,
-    description: tool.description,
-    inputSchema: toInputSchema(tool),
+    name,
+    title,
+    description,
+    inputSchema: toInputSchema(inputSchema),
     annotations: {
-      title: tool.title,
-      readOnlyHint: tool.readOnly,
+      title,
+      readOnlyHint,
       destructiveHint: tool.destructive ?? false,
-      idempotentHint: tool.idempotent ?? tool.readOnly,
+      idempotentHint: tool.idempotent ?? readOnlyHint,
+      /** This server only ever touches the user's own ledger. */
       openWorldHint: false,
     },
   };
 }
 
 /** Tool list for a token: read-scoped tokens never see the writing tools. */
-export function listTools(scope: "read" | "full"): ToolDescriptor[] {
+export function listTools(scope: "read" | "full") {
   return TOOLS.filter((tool) => scope === "full" || tool.readOnly).map(describeTool);
 }

@@ -1,40 +1,22 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getUserId } from "@/lib/current-user";
+import { userRoute } from "@/lib/api";
+import { AppError, uniqueOr } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 import { forwardAddressInput } from "@/lib/validation";
 
-export async function POST(req: NextRequest) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+const TAKEN = "That address is already registered, by you or another user.";
 
-  const parsed = forwardAddressInput.safeParse(await req.json());
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: "Enter a valid email address.", issues: parsed.error.issues },
-      { status: 400 }
-    );
+export const POST = userRoute(async ({ userId, body }) => {
+  const { address } = await body(forwardAddressInput);
+  // Whoever registers an address receives the mail forwarded from it.
+  if (await prisma.user.count({ where: { email: address, id: { not: userId } } })) {
+    throw new AppError(TAKEN, 409);
   }
-
-  const existing = await prisma.forwardAddress.findUnique({
-    where: { address: parsed.data.address },
-  });
-  if (existing) {
-    return NextResponse.json(
-      {
-        error:
-          existing.userId === userId
-            ? "You already registered that address."
-            : "That address is registered to another user.",
-      },
-      { status: 409 }
-    );
-  }
-
-  const forwardAddress = await prisma.forwardAddress.create({
-    data: { userId, address: parsed.data.address },
-  });
-  return NextResponse.json(
-    { forwardAddress: { id: forwardAddress.id, address: forwardAddress.address } },
-    { status: 201 }
+  const forwardAddress = await uniqueOr(
+    TAKEN,
+    prisma.forwardAddress.create({
+      data: { userId, address },
+      select: { id: true, address: true },
+    })
   );
-}
+  return { forwardAddress };
+}, 201);

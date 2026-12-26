@@ -1,17 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getUserId } from "@/lib/current-user";
+import { userRoute } from "@/lib/api";
+import { found } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
 
-type Params = { params: Promise<{ id: string }> };
-
-export async function DELETE(_req: NextRequest, { params }: Params) {
-  const userId = await getUserId();
-  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  const { id } = await params;
-  const existing = await prisma.forwardAddress.findFirst({ where: { id, userId } });
-  if (!existing) return NextResponse.json({ error: "Not found" }, { status: 404 });
-
-  await prisma.forwardAddress.delete({ where: { id } });
-  return NextResponse.json({ ok: true });
-}
+export const DELETE = userRoute(async ({ userId, id }) => {
+  const { count } = await prisma.forwardAddress.deleteMany({ where: { id, userId } });
+  found(count || null, "forward address", id);
+});

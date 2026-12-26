@@ -1,13 +1,19 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
 import {
-  loanLinkConflict,
+  checkLoanLink,
   nextLoanLinkedFrom,
-  removeLoanPayment,
-  resyncLoanCategories,
   startOfToday,
-  syncLoanPayment,
+  syncLoanPayments,
 } from "@/lib/loan-links";
+import { recomputeBalances, updateAccount } from "@/lib/accounts";
+import { resyncLoanCategories } from "@/lib/budget";
+import { deleteTransaction } from "@/lib/ledger";
+
+const syncLoanPayment = (id: string) =>
+  prisma.$transaction(async (tx) => recomputeBalances(tx, await syncLoanPayments(tx, { id })));
+const resync = (userId: string, categoryId: string) =>
+  prisma.$transaction((tx) => resyncLoanCategories(tx, userId, [categoryId]));
 
 describe("loan-linked budget lines", () => {
   beforeEach(resetDb);
@@ -112,11 +118,10 @@ describe("loan-linked budget lines", () => {
   });
 
   it("removes the payment when the source is deleted", async () => {
-    const { checking, loan, category } = await setup();
+    const { user, checking, loan, category } = await setup();
     const tx = await spend(checking.id, category.id, -4_500_000n);
     await syncLoanPayment(tx.id);
-    await removeLoanPayment(tx.id);
-    await prisma.transaction.delete({ where: { id: tx.id } });
+    await deleteTransaction(user.id, tx.id);
     expect(await loanBalance(loan.id)).toBe(-100_000_000n);
   });
 
@@ -135,7 +140,7 @@ describe("loan-linked budget lines", () => {
     await syncLoanPayment(before.id);
 
     await prisma.budgetLine.update({ where: { id: line.id }, data: { active: false } });
-    await resyncLoanCategories(user.id, [category.id]);
+    await resync(user.id, category.id);
     // The payment made before the pause stays.
     expect(await loanBalance(loan.id)).toBe(-95_500_000n);
 
@@ -145,7 +150,7 @@ describe("loan-linked budget lines", () => {
     expect(await loanBalance(loan.id)).toBe(-95_500_000n);
 
     await prisma.budgetLine.update({ where: { id: line.id }, data: { active: true } });
-    await resyncLoanCategories(user.id, [category.id]);
+    await resync(user.id, category.id);
     expect(await loanBalance(loan.id)).toBe(-94_500_000n);
   });
 
@@ -161,7 +166,7 @@ describe("loan-linked budget lines", () => {
       where: { id: line.id },
       data: { loanLinkedFrom: nextLoanLinkedFrom(line, loan.id, true) },
     });
-    await resyncLoanCategories(user.id, [category.id]);
+    await resync(user.id, category.id);
     expect(await loanBalance(loan.id)).toBe(-95_500_000n);
 
     // Unlinking removes every mirrored payment.
@@ -169,8 +174,25 @@ describe("loan-linked budget lines", () => {
       where: { id: line.id },
       data: { loanAccountId: null, loanLinkedFrom: null },
     });
-    await resyncLoanCategories(user.id, [category.id]);
+    await resync(user.id, category.id);
     expect(await loanBalance(loan.id)).toBe(-100_000_000n);
+  });
+
+  it("takes the payments back when the loan changes currency or stops being a loan", async () => {
+    const { user, checking, loan, category, line } = await setup();
+    const tx = await spend(checking.id, category.id, -4_500_000n);
+    await syncLoanPayment(tx.id);
+    await updateAccount(user.id, checking.id, { currency: "USD" });
+    expect(await loanBalance(loan.id)).toBe(-100_000_000n);
+    await updateAccount(user.id, checking.id, { currency: "JMD" });
+    expect(await loanBalance(loan.id)).toBe(-95_500_000n);
+
+    await updateAccount(user.id, loan.id, { type: "checking" });
+    expect(await loanBalance(loan.id)).toBe(-100_000_000n);
+    expect(await prisma.budgetLine.findUniqueOrThrow({ where: { id: line.id } })).toMatchObject({
+      loanAccountId: null,
+      loanLinkedFrom: null,
+    });
   });
 
   it("keeps the original link date when the box stays unticked", () => {
@@ -185,18 +207,12 @@ describe("loan-linked budget lines", () => {
   it("requires a loan-linked line to own its category", async () => {
     const { user, checking, loan, category, line } = await setup();
     // A second line on the same category is refused, linked or not.
-    expect(
-      await loanLinkConflict(user.id, { categoryId: category.id, loanAccountId: null })
-    ).toMatch(/pays down a loan/);
-    expect(
-      await loanLinkConflict(user.id, { categoryId: category.id, loanAccountId: loan.id })
-    ).toMatch(/already uses this category/);
+    const check = (loanAccountId: string | null, id?: string) =>
+      checkLoanLink(user.id, { id, categoryId: category.id, loanAccountId });
+    await expect(check(null)).rejects.toThrow(/pays down a loan/);
+    await expect(check(loan.id)).rejects.toThrow(/already uses this category/);
     // The line itself is fine, and only loan accounts can be linked.
-    expect(
-      await loanLinkConflict(user.id, { id: line.id, categoryId: category.id, loanAccountId: loan.id })
-    ).toBeNull();
-    expect(
-      await loanLinkConflict(user.id, { id: line.id, categoryId: category.id, loanAccountId: checking.id })
-    ).toMatch(/loan accounts/);
+    await check(loan.id, line.id);
+    await expect(check(checking.id, line.id)).rejects.toThrow(/loan accounts/);
   });
 });

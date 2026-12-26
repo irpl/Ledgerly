@@ -1,20 +1,38 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Check, Trash2, RefreshCw, EyeOff, Plus, Pencil, ChevronDown } from "lucide-react";
+import {
+  Check,
+  Trash2,
+  RefreshCw,
+  EyeOff,
+  Plus,
+  Pencil,
+  ChevronDown,
+  Mail,
+  TriangleAlert,
+} from "lucide-react";
 import type { AccountDTO } from "@/lib/account-shared";
-import type { TransactionDTO } from "@/lib/transaction-shared";
-import { formatMoney, amountClass } from "@/lib/money";
-import { localDate } from "@/lib/dates";
-import { ParserRuleForm } from "@/components/parser-rule-form";
+import { send, type SendResult } from "@/lib/send";
+import type { PossibleDuplicate, TransactionDTO } from "@/lib/transaction-shared";
+import { AddSection } from "@/components/add-section";
+import { FormError, nameOptions, options } from "@/components/fields";
+import { DIRECTIONS, ParserRuleForm, type EditableRule } from "@/components/parser-rule-form";
+import { Button, RowActions, Section, TransactionRow, transactionName } from "@/components/ui";
+import { closeForm, useSend } from "@/components/use-form";
 
-export type PendingItem = TransactionDTO & {
+// Dates are text from the server, whose time zone the browser may not share.
+type PendingItem = TransactionDTO & {
+  date: string;
   email: { from: string; subject: string } | null;
+  /** Another transaction that looks like the same purchase. */
+  duplicate: PossibleDuplicate | null;
 };
 
-export type UnmatchedEmail = {
+type CategoryOption = { id: string; name: string; kind: string };
+
+type UnmatchedEmail = {
   id: string;
   fromAddress: string;
   subject: string;
@@ -24,135 +42,105 @@ export type UnmatchedEmail = {
   parseError: string | null;
 };
 
-export type RuleItem = {
-  id: string;
-  name: string;
-  senderMatch: string;
-  subjectPattern: string | null;
-  bodyPattern: string;
-  defaultDirection: string;
-  accountId: string;
-  accountName: string;
-  priority: number;
-  parsedEmails: number;
-};
+type RuleItem = EditableRule & { accountName: string; parsedEmails: number };
 
-function PendingRow({ item, onChanged }: { item: PendingItem; onChanged: () => void }) {
-  const [busy, setBusy] = useState(false);
+function PendingRow({ item, categories }: { item: PendingItem; categories: CategoryOption[] }) {
+  const { busy, error, run, confirmDelete } = useSend();
+  const [categoryId, setCategoryId] = useState(item.categoryId ?? "");
+  const wrongKind = item.amount < 0 ? "income" : "expense";
+  const choices = categories.filter((c) => c.kind !== wrongKind || c.id === categoryId);
+  const { email, duplicate } = item;
+  const url = `/api/transactions/${item.id}`;
 
-  async function confirm() {
-    setBusy(true);
-    const res = await fetch(`/api/transactions/${item.id}/confirm`, { method: "POST" });
-    setBusy(false);
-    if (res.ok) onChanged();
-  }
-
-  async function discard() {
-    if (!window.confirm("Discard this transaction? The email will be marked ignored.")) return;
-    setBusy(true);
-    const res = await fetch(`/api/transactions/${item.id}`, { method: "DELETE" });
-    setBusy(false);
-    if (res.ok) onChanged();
-  }
+  const confirm = () => run(`${url}/confirm`, "POST", { categoryId: categoryId || null });
+  const discard = () =>
+    confirmDelete(url, "Discard this transaction? The email will be marked ignored.");
 
   return (
     <li className="p-4 space-y-2">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-sm font-medium truncate">
-            {item.vendorName ?? item.description ?? "—"}
-          </div>
-          <div className="text-xs text-muted truncate">
-            {item.accountName} · {localDate(item.occurredAt)}
-            {item.categoryName ? ` · ${item.categoryName}` : " · uncategorized"}
-          </div>
-          {item.email && (
-            <div className="text-xs text-muted truncate mt-0.5">
-              ✉ {item.email.from} — {item.email.subject}
-            </div>
-          )}
+      <TransactionRow t={item}>
+        <div className="text-xs text-muted truncate">
+          {item.accountName} · {item.date}
         </div>
-        <div className={`text-sm font-semibold shrink-0 ${amountClass(item.amount)}`}>
-          {formatMoney(item.amount, item.accountCurrency, { sign: true })}
-        </div>
-      </div>
-      <div className="flex gap-2">
-        <button onClick={confirm} disabled={busy} className="btn-primary px-3! py-1.5! text-xs">
-          <Check size={14} aria-hidden />
+        {email && (
+          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+            <Mail size={12} className="shrink-0" aria-hidden />
+            <span className="truncate">
+              {email.from} — {email.subject}
+            </span>
+          </div>
+        )}
+      </TransactionRow>
+      {duplicate && (
+        <p className="flex items-start gap-1.5 text-xs text-warning">
+          <TriangleAlert size={14} className="mt-px shrink-0" aria-hidden />
+          <span>
+            Same amount as{" "}
+            <Link href={`/transactions/${duplicate.id}/edit`} className="underline">
+              {duplicate.name} on {duplicate.occurredAt}
+            </Link>
+            {duplicate.status === "confirmed" ? ", already recorded" : ", also pending"}. If
+            it&apos;s the same purchase, discard one.
+          </span>
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <select
+          value={categoryId}
+          onChange={(e) => setCategoryId(e.target.value)}
+          disabled={busy}
+          aria-label={`Category for ${transactionName(item) ?? "this transaction"}`}
+          className="input w-full sm:w-48 px-2! py-1.5! text-xs"
+        >
+          <option value="">No category</option>
+          {options(nameOptions(choices))}
+        </select>
+        <Button icon={Check} size={14} onClick={confirm} disabled={busy} className="btn-primary btn-sm">
           Confirm
-        </button>
-        <Link href={`/transactions/${item.id}/edit`} className="btn-ghost px-3! py-1.5! text-xs">
+        </Button>
+        <Link href={`/transactions/${item.id}/edit`} className="btn-ghost btn-sm">
           Edit first
         </Link>
-        <button onClick={discard} disabled={busy} className="btn-danger px-3! py-1.5! text-xs">
-          <Trash2 size={14} aria-hidden />
+        <Button icon={Trash2} size={14} onClick={discard} disabled={busy} className="btn-danger btn-sm">
           Discard
-        </button>
+        </Button>
       </div>
+      <FormError error={error} className="text-xs" />
     </li>
   );
 }
 
-function EmailRow({
-  email,
-  accounts,
-  onChanged,
-}: {
-  email: UnmatchedEmail;
-  accounts: AccountDTO[];
-  onChanged: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [showRuleForm, setShowRuleForm] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+type ReparseOutcome = { outcome?: { status: string; reason?: string } };
 
-  async function reparse() {
-    setBusy(true);
-    setNotice(null);
-    const res = await fetch(`/api/raw-emails/${email.id}/reparse`, { method: "POST" });
-    setBusy(false);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.outcome?.status === "parsed") onChanged();
-      else if (data.outcome?.status === "failed") setNotice(`Still failing: ${data.outcome.reason}`);
-      else setNotice("Still no rule matches this sender/subject.");
-    }
-  }
+function EmailRow({ email, accounts }: { email: UnmatchedEmail; accounts: AccountDTO[] }) {
+  const { busy, error, attempt, run, confirmDelete } = useSend();
+  const [writingRule, setWritingRule] = useState(false);
+  const url = `/api/raw-emails/${email.id}`;
 
-  async function ignore() {
-    setBusy(true);
-    const res = await fetch(`/api/raw-emails/${email.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ parseStatus: "ignored" }),
+  const reparse = () =>
+    attempt(async (): Promise<SendResult<ReparseOutcome>> => {
+      const failure = "Couldn't re-parse this email. Try again.";
+      const result = await send<ReparseOutcome>(`${url}/reparse`, "POST", undefined, failure);
+      if (result.error !== null) return result;
+      const { outcome } = result.data;
+      if (outcome?.status === "parsed") return result;
+      const failed = outcome?.status === "failed" && `Still failing: ${outcome.reason}`;
+      return { data: null, error: failed || "Still no rule matches this sender/subject." };
     });
-    setBusy(false);
-    if (res.ok) onChanged();
-  }
-
-  async function remove() {
-    if (!window.confirm("Delete this email permanently?")) return;
-    setBusy(true);
-    const res = await fetch(`/api/raw-emails/${email.id}`, { method: "DELETE" });
-    setBusy(false);
-    if (res.ok) onChanged();
-  }
 
   return (
     <li className="p-4 space-y-2">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-sm font-medium truncate">{email.subject || "(no subject)"}</div>
-          <div className="text-xs text-muted truncate">
-            {email.fromAddress} · {localDate(email.receivedAt)} ·{" "}
-            <span className={email.parseStatus === "failed" ? "text-negative" : ""}>
-              {email.parseStatus}
-            </span>
-          </div>
-          {email.parseError && (
-            <div className="text-xs text-negative mt-0.5 break-words">{email.parseError}</div>
-          )}
+      <div>
+        <div className="text-sm font-medium truncate">{email.subject || "(no subject)"}</div>
+        <div className="text-xs text-muted truncate">
+          {email.fromAddress} · {email.receivedAt} ·{" "}
+          <span className={email.parseStatus === "failed" ? "text-negative" : ""}>
+            {email.parseStatus}
+          </span>
         </div>
+        {email.parseError && (
+          <div className="text-xs text-negative mt-0.5 break-words">{email.parseError}</div>
+        )}
       </div>
       <details className="text-xs">
         <summary className="cursor-pointer text-muted hover:text-foreground transition-colors">
@@ -163,38 +151,47 @@ function EmailRow({
         </pre>
       </details>
       <div className="flex flex-wrap gap-2">
-        <button
-          onClick={() => setShowRuleForm((s) => !s)}
-          className="btn-secondary px-3! py-1.5! text-xs"
+        <Button
+          icon={Plus}
+          size={14}
+          data-opens={email.id}
+          onClick={() => setWritingRule(!writingRule)}
+          className="btn-secondary btn-sm"
         >
-          <Plus size={14} aria-hidden />
           Create rule from this
-        </button>
-        <button onClick={reparse} disabled={busy} className="btn-ghost px-3! py-1.5! text-xs">
-          <RefreshCw size={14} aria-hidden />
+        </Button>
+        <Button icon={RefreshCw} size={14} onClick={reparse} disabled={busy} className="btn-ghost btn-sm">
           Re-parse
-        </button>
-        <button onClick={ignore} disabled={busy} className="btn-ghost px-3! py-1.5! text-xs">
-          <EyeOff size={14} aria-hidden />
+        </Button>
+        <Button
+          icon={EyeOff}
+          size={14}
+          onClick={() => run(url, "PATCH", { parseStatus: "ignored" })}
+          disabled={busy}
+          className="btn-ghost btn-sm"
+        >
           Ignore
-        </button>
-        <button onClick={remove} disabled={busy} className="btn-danger px-3! py-1.5! text-xs">
-          <Trash2 size={14} aria-hidden />
+        </Button>
+        <Button
+          icon={Trash2}
+          size={14}
+          onClick={() => confirmDelete(url, "Delete this email permanently?")}
+          disabled={busy}
+          className="btn-danger btn-sm"
+        >
           Delete
-        </button>
+        </Button>
       </div>
-      {notice && <p className="text-xs text-negative">{notice}</p>}
-      {showRuleForm && (
+      <FormError error={error} className="text-xs" />
+      {writingRule && (
         <div className="rounded-lg border border-border-subtle p-3 mt-2">
           <ParserRuleForm
             accounts={accounts}
-            initial={{ senderMatch: email.fromAddress }}
-            sampleBody={email.body}
-            onDone={() => {
-              setShowRuleForm(false);
-              reparse();
+            email={email}
+            onClose={(saved) => {
+              closeForm(email.id, () => setWritingRule(false));
+              if (saved) void reparse();
             }}
-            onCancel={() => setShowRuleForm(false)}
           />
         </div>
       )}
@@ -202,34 +199,48 @@ function EmailRow({
   );
 }
 
-function RuleDetail({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function RuleDetails({ rule, onEdit }: { rule: RuleItem; onEdit: () => void }) {
+  const details: [label: string, value: ReactNode, className?: string][] = [
+    ["Rule name", rule.name],
+    ["Sender contains", rule.senderMatch, "amount"],
+    ["Subject pattern", rule.subjectPattern ?? "— (any subject)", "amount"],
+    ["Account", rule.accountName],
+    ["Priority", `${rule.priority} (lower is tried first)`],
+    ["Emails parsed", rule.parsedEmails],
+    ["Default direction", new Map<string, string>(DIRECTIONS).get(rule.defaultDirection)],
+  ];
   return (
-    <div>
-      <div className="label">{label}</div>
-      <div className={`text-xs break-all ${mono ? "amount" : ""}`}>{value}</div>
+    <div className="rounded-lg border border-border-subtle p-3 space-y-2">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {details.map(([label, value, className = ""]) => (
+          <div key={label}>
+            <div className="label">{label}</div>
+            <div className={`text-xs break-all ${className}`}>{value}</div>
+          </div>
+        ))}
+      </div>
+      <div>
+        <div className="label">Body pattern</div>
+        <pre className="amount mt-1 whitespace-pre-wrap break-all rounded-lg bg-surface-raised p-3 text-xs">
+          {rule.bodyPattern}
+        </pre>
+      </div>
+      <Button icon={Pencil} size={14} onClick={onEdit} className="btn-ghost btn-sm">
+        Edit rule
+      </Button>
     </div>
   );
 }
 
-function RuleRow({
-  rule,
-  accounts,
-  onChanged,
-}: {
-  rule: RuleItem;
-  accounts: AccountDTO[];
-  onChanged: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
+function RuleRow({ rule, accounts }: { rule: RuleItem; accounts: AccountDTO[] }) {
+  const { busy, error, confirmDelete } = useSend();
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
 
-  async function remove() {
-    if (!window.confirm(`Delete rule "${rule.name}"?`)) return;
-    setBusy(true);
-    const res = await fetch(`/api/parser-rules/${rule.id}`, { method: "DELETE" });
-    setBusy(false);
-    if (res.ok) onChanged();
+  function toggleEdit() {
+    // On a folded row this shows the form again, with what was typed.
+    setEditing(!(editing && expanded));
+    setExpanded(true);
   }
 
   return (
@@ -265,74 +276,29 @@ function RuleRow({
           </span>
         </button>
         <div className="flex shrink-0 gap-2">
-          <button
-            onClick={() => {
-              setEditing((s) => !s);
-              setExpanded(true);
-            }}
-            disabled={busy}
-            className="btn-ghost p-2!"
-            aria-label={`Edit ${rule.name}`}
-          >
-            <Pencil size={15} aria-hidden />
-          </button>
-          <button
-            onClick={remove}
-            disabled={busy}
-            className="btn-danger p-2!"
-            aria-label={`Delete ${rule.name}`}
-          >
-            <Trash2 size={15} aria-hidden />
-          </button>
+          <RowActions
+            id={rule.id}
+            name={rule.name}
+            busy={busy}
+            onEdit={busy ? undefined : toggleEdit}
+            onDelete={() =>
+              confirmDelete(`/api/parser-rules/${rule.id}`, `Delete rule "${rule.name}"?`)
+            }
+          />
         </div>
       </div>
 
-      {expanded && !editing && (
-        <div className="rounded-lg border border-border-subtle p-3 space-y-2">
-          <div className="grid gap-2 sm:grid-cols-2">
-            <RuleDetail label="Rule name" value={rule.name} />
-            <RuleDetail label="Sender contains" value={rule.senderMatch} mono />
-            <RuleDetail label="Subject pattern" value={rule.subjectPattern ?? "— (any subject)"} mono />
-            <RuleDetail label="Account" value={rule.accountName} />
-            <RuleDetail label="Priority" value={`${rule.priority} (lower is tried first)`} />
-            <RuleDetail label="Emails parsed" value={String(rule.parsedEmails)} />
-            <RuleDetail
-              label="Default direction"
-              value={rule.defaultDirection === "outflow" ? "Money out" : "Money in"}
-            />
-          </div>
-          <div>
-            <div className="label">Body pattern</div>
-            <pre className="amount mt-1 whitespace-pre-wrap break-all rounded-lg bg-surface-raised p-3 text-xs">
-              {rule.bodyPattern}
-            </pre>
-          </div>
-          <button onClick={() => setEditing(true)} className="btn-ghost px-3! py-1.5! text-xs">
-            <Pencil size={14} aria-hidden />
-            Edit rule
-          </button>
-        </div>
-      )}
+      <FormError error={error} className="text-xs" />
+
+      {expanded && !editing && <RuleDetails rule={rule} onEdit={() => setEditing(true)} />}
 
       {editing && (
-        <div className="rounded-lg border border-border-subtle p-3">
+        // Only hidden when the row is folded up, so what was typed is kept.
+        <div hidden={!expanded} className="rounded-lg border border-border-subtle p-3">
           <ParserRuleForm
             accounts={accounts}
-            ruleId={rule.id}
-            initial={{
-              name: rule.name,
-              senderMatch: rule.senderMatch,
-              subjectPattern: rule.subjectPattern ?? "",
-              bodyPattern: rule.bodyPattern,
-              accountId: rule.accountId,
-              defaultDirection: rule.defaultDirection === "inflow" ? "inflow" : "outflow",
-              priority: String(rule.priority),
-            }}
-            onDone={() => {
-              setEditing(false);
-              onChanged();
-            }}
-            onCancel={() => setEditing(false)}
+            rule={rule}
+            onClose={() => closeForm(rule.id, () => setEditing(false))}
           />
         </div>
       )}
@@ -340,88 +306,53 @@ function RuleRow({
   );
 }
 
+function List({ empty, children }: { empty: string; children: ReactNode[] }) {
+  if (children.length === 0) return <p className="text-sm text-muted">{empty}</p>;
+  return <ul className="list-card">{children}</ul>;
+}
+
 export function ReviewQueue({
   pending,
   unmatchedEmails,
   rules,
   accounts,
+  categories,
 }: {
   pending: PendingItem[];
   unmatchedEmails: UnmatchedEmail[];
   rules: RuleItem[];
   accounts: AccountDTO[];
+  categories: CategoryOption[];
 }) {
-  const router = useRouter();
-  const [showRuleForm, setShowRuleForm] = useState(false);
-  const refresh = () => router.refresh();
-
   return (
     <div className="space-y-8">
-      <section>
-        <h2 className="text-sm font-semibold text-muted uppercase tracking-wide mb-3">
-          Pending transactions ({pending.length})
-        </h2>
-        {pending.length === 0 ? (
-          <p className="text-sm text-muted">Nothing waiting for review.</p>
-        ) : (
-          <ul className="card p-0! divide-y divide-border-subtle">
-            {pending.map((item) => (
-              <PendingRow key={item.id} item={item} onChanged={refresh} />
-            ))}
-          </ul>
-        )}
-      </section>
+      <Section title={`Pending transactions (${pending.length})`}>
+        <List empty="Nothing waiting for review.">
+          {pending.map((item) => (
+            <PendingRow key={item.id} item={item} categories={categories} />
+          ))}
+        </List>
+      </Section>
 
-      <section>
-        <h2 className="text-sm font-semibold text-muted uppercase tracking-wide mb-3">
-          Unmatched emails ({unmatchedEmails.length})
-        </h2>
-        {unmatchedEmails.length === 0 ? (
-          <p className="text-sm text-muted">No unmatched emails.</p>
-        ) : (
-          <ul className="card p-0! divide-y divide-border-subtle">
-            {unmatchedEmails.map((email) => (
-              <EmailRow key={email.id} email={email} accounts={accounts} onChanged={refresh} />
-            ))}
-          </ul>
-        )}
-      </section>
+      <Section title={`Unmatched emails (${unmatchedEmails.length})`}>
+        <List empty="No unmatched emails.">
+          {unmatchedEmails.map((email) => (
+            <EmailRow key={email.id} email={email} accounts={accounts} />
+          ))}
+        </List>
+      </Section>
 
-      <section>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-semibold text-muted uppercase tracking-wide">
-            Parser rules ({rules.length})
-          </h2>
-          <button onClick={() => setShowRuleForm((s) => !s)} className="btn-primary">
-            <Plus size={16} aria-hidden />
-            Rule
-          </button>
-        </div>
-        {showRuleForm && (
-          <div className="card mb-4">
-            <ParserRuleForm
-              accounts={accounts}
-              onDone={() => {
-                setShowRuleForm(false);
-                refresh();
-              }}
-              onCancel={() => setShowRuleForm(false)}
-            />
-          </div>
-        )}
-        {rules.length === 0 ? (
-          <p className="text-sm text-muted">
-            No rules yet. Rules match incoming bank alerts by sender and extract the
-            amount, merchant, and date with a regex.
-          </p>
-        ) : (
-          <ul className="card p-0! divide-y divide-border-subtle">
-            {rules.map((rule) => (
-              <RuleRow key={rule.id} rule={rule} accounts={accounts} onChanged={refresh} />
-            ))}
-          </ul>
-        )}
-      </section>
+      <AddSection
+        title={`Parser rules (${rules.length})`}
+        add="Rule"
+        form={(close) => <ParserRuleForm accounts={accounts} onClose={close} />}
+      >
+        <List empty="No rules yet. Rules match incoming bank alerts by sender and extract the amount, merchant, and date with a regex.">
+          {rules.map((rule) => (
+            <RuleRow key={rule.id} rule={rule} accounts={accounts} />
+          ))}
+        </List>
+      </AddSection>
     </div>
   );
 }

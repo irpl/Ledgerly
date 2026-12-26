@@ -1,5 +1,6 @@
 import NextAuth from "next-auth";
 import { authConfig } from "@/lib/auth.config";
+import { SIGNED_OUT } from "@/lib/send";
 
 const { auth } = NextAuth(authConfig);
 
@@ -8,8 +9,13 @@ export default auth((req) => {
   const isLoginPage = req.nextUrl.pathname.startsWith("/login");
 
   if (!isLoggedIn && !isLoginPage) {
+    // A redirect would reach the page's fetch as a successful login page, and
+    // the form would look saved.
+    if (req.nextUrl.pathname.startsWith("/api/")) {
+      return Response.json({ error: SIGNED_OUT }, { status: 401 });
+    }
     const loginUrl = new URL("/login", req.nextUrl);
-    loginUrl.searchParams.set("callbackUrl", req.nextUrl.pathname);
+    loginUrl.searchParams.set("callbackUrl", req.nextUrl.pathname + req.nextUrl.search);
     return Response.redirect(loginUrl);
   }
   if (isLoggedIn && isLoginPage) {

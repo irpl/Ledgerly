@@ -2,22 +2,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, Lock } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { REPORTING_CURRENCY } from "@/lib/reporting-currency";
 import { requireUserId } from "@/lib/current-user";
-import { toTransactionDTO } from "@/lib/transactions";
+import { toTransactionDTO, TRANSACTION_INCLUDE } from "@/lib/transactions";
 import { getCategoryBudgetForPeriod } from "@/lib/budget-history";
-import { formatMoney, amountClass } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { localDate } from "@/lib/dates";
-import { CRITICAL_COLOR } from "@/lib/chart-colors";
-import {
-  formatBudgetPeriod,
-  parseBudgetPeriodLabel,
-  resolveBudgetPeriod,
-  shiftBudgetPeriod,
-} from "@/lib/period";
+import { budgetPeriod } from "@/lib/page-data";
+import { transactionWhere } from "@/lib/transaction-search";
+import { PeriodNav } from "@/components/period-nav";
+import { BudgetLeft, TransactionLink, also } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
-
-const REPORTING_CURRENCY = process.env.REPORTING_CURRENCY ?? "JMD";
 
 /**
  * The transactions behind one row of Budget vs actual. The filter mirrors
@@ -26,45 +22,41 @@ const REPORTING_CURRENCY = process.env.REPORTING_CURRENCY ?? "JMD";
  */
 export default async function BudgetCategoryPage(props: {
   params: Promise<{ categoryId: string }>;
-  searchParams: Promise<{ month?: string }>;
+  searchParams: Promise<{ month?: string; currency?: string }>;
 }) {
   const userId = await requireUserId();
   const { categoryId } = await props.params;
-  const searchParams = await props.searchParams;
+  const { month, currency: wanted = "" } = await props.searchParams;
+  const currency = /^[A-Z]{3}$/.test(wanted) ? wanted : REPORTING_CURRENCY;
 
-  const [user, category] = await Promise.all([
-    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { budgetStartDay: true } }),
-    prisma.category.findFirst({ where: { id: categoryId, userId }, select: { id: true, name: true } }),
+  const [period, category] = await Promise.all([
+    budgetPeriod(userId, month),
+    prisma.category.findFirst({ where: { id: categoryId, userId }, select: { name: true } }),
   ]);
   if (!category) notFound();
 
-  const currentPeriod = resolveBudgetPeriod(user.budgetStartDay);
-  const period =
-    (searchParams.month && parseBudgetPeriodLabel(searchParams.month, user.budgetStartDay)) ||
-    currentPeriod;
-
-  const [rows, categoryBudget] = await Promise.all([
+  const [rows, { budgeted, overridden, lines }] = await Promise.all([
     prisma.transaction.findMany({
-      where: {
-        account: { userId },
+      where: transactionWhere(userId, {
+        currency,
         categoryId,
         status: "confirmed",
-        transferGroupId: null,
-        amount: { lt: 0 },
-        occurredAt: { gte: period.start, lt: period.end },
-      },
-      include: { account: true, category: true, vendor: true },
+        direction: "out",
+        excludeTransfers: true,
+        from: period.start,
+        to: period.end,
+      }),
+      include: TRANSACTION_INCLUDE,
       orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
     }),
-    getCategoryBudgetForPeriod(userId, period.label, categoryId),
+    getCategoryBudgetForPeriod(userId, period.label, categoryId, currency),
   ]);
   const transactions = rows.map(toTransactionDTO);
-  const budgeted = categoryBudget.budgeted;
-  const isPast = period.label < currentPeriod.label;
   const spent = transactions.reduce((sum, t) => sum - t.amount, 0);
-  const remaining = budgeted - spent;
-  const money = (minor: number) => formatMoney(minor, REPORTING_CURRENCY, { code: false });
-  const here = `/budget/${category.id}`;
+  // Set to 0 by hand is a budget of 0, not a missing one.
+  const hasBudget = budgeted > 0 || overridden;
+  const money = (minor: number) =>
+    formatMoney(minor, currency, { code: currency !== REPORTING_CURRENCY });
 
   return (
     <div className="space-y-6">
@@ -76,70 +68,39 @@ export default async function BudgetCategoryPage(props: {
           <ChevronLeft size={16} aria-hidden /> Budget
         </Link>
         <div className="flex items-center justify-between gap-4 flex-wrap">
-          <h1 className="text-2xl font-bold">{category.name}</h1>
-          <div className="flex items-center gap-2 text-sm">
-            <Link
-              href={`${here}?month=${shiftBudgetPeriod(period.label, -1)}`}
-              className="btn-ghost px-2.5! py-1!"
-              aria-label="Previous period"
-            >
-              ‹
-            </Link>
-            <span className="text-center">
-              <span className="font-medium amount block">{period.label}</span>
-              {user.budgetStartDay !== 1 && (
-                <span className="text-xs text-muted block">{formatBudgetPeriod(period)}</span>
-              )}
-            </span>
-            <Link
-              href={`${here}?month=${shiftBudgetPeriod(period.label, 1)}`}
-              className={`btn-ghost px-2.5! py-1! ${
-                period.label >= currentPeriod.label ? "pointer-events-none opacity-40" : ""
-              }`}
-              aria-label="Next period"
-              aria-disabled={period.label >= currentPeriod.label}
-            >
-              ›
-            </Link>
-          </div>
+          <h1 className="text-2xl font-bold wrap-anywhere">{category.name}</h1>
+          <PeriodNav
+            period={period}
+            href={(label) => `/budget/${categoryId}?month=${label}&currency=${currency}`}
+          />
         </div>
         <div className="card space-y-2 text-sm">
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-muted">
               <span className="amount text-foreground font-semibold">{money(spent)}</span>
-              {budgeted > 0 ? (
+              {hasBudget ? (
                 <> of <span className="amount">{money(budgeted)}</span></>
               ) : (
                 " spent · no budget"
               )}
             </span>
-            {budgeted > 0 && (
+            {hasBudget && (
               <span className="amount shrink-0">
-                {remaining < 0 ? (
-                  <span style={{ color: CRITICAL_COLOR }}>over by {money(-remaining)}</span>
-                ) : (
-                  <>
-                    {money(remaining)} <span className="text-muted">left</span>
-                  </>
-                )}
+                <BudgetLeft left={budgeted - spent} money={money} label="left" />
               </span>
             )}
           </div>
-          {isPast && (categoryBudget.overridden || categoryBudget.lines.length > 0) && (
+          {period.isPast && (overridden || lines.length > 0) && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted border-t border-border-subtle pt-2">
               <span className="inline-flex items-center gap-1 shrink-0">
                 <Lock size={11} aria-hidden />
-                {categoryBudget.overridden ? "Adjusted manually" : "Saved budget"}:
+                {overridden ? "Adjusted manually" : "Saved budget"}:
               </span>
-              {categoryBudget.overridden ? (
-                <span>{money(budgeted)} for {period.label}</span>
-              ) : (
-                <span>
-                  {categoryBudget.lines
-                    .map((l) => `${l.name} (${money(l.normalizedMonthly)})`)
-                    .join(" · ")}
-                </span>
-              )}
+              <span>
+                {overridden
+                  ? `${money(budgeted)} for ${period.label}`
+                  : lines.map((l) => `${l.name} (${money(l.normalizedMonthly)})`).join(" · ")}
+              </span>
             </div>
           )}
         </div>
@@ -148,27 +109,12 @@ export default async function BudgetCategoryPage(props: {
       {transactions.length === 0 ? (
         <p className="text-muted">No spending in this category for this period.</p>
       ) : (
-        <ul className="card p-0! divide-y divide-border-subtle">
+        <ul className="list-card">
           {transactions.map((t) => (
-            <li key={t.id}>
-              <Link
-                href={`/transactions/${t.id}/edit`}
-                className="flex items-center justify-between gap-3 p-3 cursor-pointer transition-colors duration-200 hover:bg-surface-raised"
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-medium truncate">
-                    {t.vendorName ?? t.description ?? "—"}
-                  </div>
-                  <div className="text-xs text-muted truncate">
-                    {localDate(t.occurredAt)} · {t.accountName}
-                    {t.vendorName && t.description ? ` · ${t.description}` : ""}
-                  </div>
-                </div>
-                <div className={`text-sm font-semibold whitespace-nowrap shrink-0 ${amountClass(t.amount)}`}>
-                  {formatMoney(t.amount, t.accountCurrency, { sign: true })}
-                </div>
-              </Link>
-            </li>
+            <TransactionLink key={t.id} t={t} href={`/transactions/${t.id}/edit`}>
+              {localDate(t.occurredAt)} · {t.accountName}
+              {also(t.vendorName && t.description)}
+            </TransactionLink>
           ))}
         </ul>
       )}

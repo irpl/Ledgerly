@@ -1,11 +1,15 @@
 // Server-only: shared ingestion pipeline for inbound-email webhooks.
 // Provider adapters (JSON webhook, SendGrid Inbound Parse) normalize their
 // payloads into InboundEmail and call ingestInboundEmail().
+import { createHash, timingSafeEqual } from "node:crypto";
+import { AppError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { createRateLimiter } from "@/lib/rate-limit";
 import { applyParserRules, htmlToText, type ParseOutcome } from "@/lib/email-parser";
+import { instant } from "@/lib/validation";
 
 export type InboundEmail = {
-  from: string;
+  from?: string | null;
   to?: string | null;
   /**
    * SMTP envelope recipient (RCPT TO), when the provider reports it separately.
@@ -13,7 +17,7 @@ export type InboundEmail = {
    * the only place the inbound key appears — it must win over `to` for routing.
    */
   envelopeTo?: string | null;
-  subject: string;
+  subject?: string | null;
   text?: string | null;
   html?: string | null;
   receivedAt?: string | null;
@@ -24,14 +28,15 @@ export function normalizeAddress(raw: string | null | undefined): string | null 
   if (!raw) return null;
   const angled = /<([^<>\s]+@[^<>\s]+)>/.exec(raw);
   const bare = angled?.[1] ?? raw.trim();
-  return /^[^\s@]+@[^\s@]+$/.test(bare) ? bare.toLowerCase() : null;
+  return /^[^\s@\0]+@[^\s@\0]+$/.test(bare) ? bare.toLowerCase() : null;
 }
 
 /**
  * Route an inbound email to a user (§ multi-user):
  *  a) a recipient local-part carries an inbound key — "key@domain" or
  *     "anything+key@domain" → User.inboundKey. Several recipients may be given
- *     (envelope first, then the To: header); the first key that resolves wins;
+ *     (envelope first, then the To: header, which can be a list); the first key
+ *     that resolves wins;
  *  b) sender is one of a user's registered forward addresses (manual forwards
  *     arrive From: the user's own mailbox);
  *  c) otherwise null = unrouted (admin can assign it in the review queue).
@@ -41,20 +46,18 @@ export async function resolveInboundUser(
   fromAddress: string
 ): Promise<string | null> {
   const recipients = (Array.isArray(toAddress) ? toAddress : [toAddress])
-    .map(normalizeAddress)
-    .filter((a): a is string => !!a);
-
-  for (const to of recipients) {
+    .flatMap((addresses) => addresses?.split(",") ?? [])
+    .flatMap((address) => normalizeAddress(address) ?? []);
+  const keys = recipients.flatMap((to) => {
     const localPart = to.split("@")[0];
-    const plusTag = localPart.includes("+") ? localPart.split("+").pop() : null;
-    const keys = [plusTag, localPart].filter((k): k is string => !!k);
-    if (keys.length === 0) continue;
-    const byKey = await prisma.user.findFirst({
-      where: { inboundKey: { in: keys } },
-      select: { id: true },
-    });
-    if (byKey) return byKey.id;
-  }
+    return [localPart.split("+").pop()!, localPart];
+  });
+  const users = await prisma.user.findMany({
+    where: { inboundKey: { in: keys } },
+    select: { id: true, inboundKey: true },
+  });
+  const byKey = keys.flatMap((key) => users.find((u) => u.inboundKey === key) ?? [])[0];
+  if (byKey) return byKey.id;
 
   const from = normalizeAddress(fromAddress);
   if (from) {
@@ -68,56 +71,56 @@ export async function resolveInboundUser(
   return null;
 }
 
-// Simple fixed-window rate limit shared across all inbound-email endpoints
-// (single-instance deploy).
-const WINDOW_MS = 60_000;
-const MAX_PER_WINDOW = 30;
-let windowStart = 0;
-let windowCount = 0;
+// Shared across all inbound-email endpoints. High enough for a batch of forwarded
+// alerts: one refused here is lost.
+const limiter = createRateLimiter(300, 60_000);
 
 export function rateLimited(): boolean {
-  const now = Date.now();
-  if (now - windowStart > WINDOW_MS) {
-    windowStart = now;
-    windowCount = 0;
-  }
-  windowCount++;
-  return windowCount > MAX_PER_WINDOW;
+  return limiter.hit("inbound");
 }
 
 export function secretMatches(provided: string | null | undefined): boolean {
   const secret = process.env.INBOUND_EMAIL_SECRET;
-  if (!secret) return false;
-  return provided === secret;
+  if (!secret || !provided) return false;
+  // Hash both sides so the comparison takes the same time whatever was sent.
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(provided), digest(secret));
 }
 
 /** Store the raw email, route it to a user, and run that user's parser rules. */
 export async function ingestInboundEmail(
   data: InboundEmail
 ): Promise<{ id: string; outcome: ParseOutcome }> {
-  const body = data.text?.trim() || (data.html ? htmlToText(data.html) : "");
-  const receivedAt = data.receivedAt ? new Date(data.receivedAt) : new Date();
+  // Postgres can't store a NUL character.
+  const clean = (text: string | null | undefined) => text?.replaceAll("\0", "") ?? "";
+  // Cut to length, never refused for it: an email refused here is lost.
+  const header = (text: string | null | undefined, max: number) => clean(text).trim().slice(0, max);
+  const from = header(data.from, 500);
+  if (!from) throw new AppError("The email has no `from` address.");
+  const to = header(data.to, 5000);
+  const envelopeTo = header(data.envelopeTo, 500);
+  const body = clean(data.text?.trim() || (data.html ? htmlToText(data.html) : ""));
   // Envelope first: a forwarded alert carries the inbound key there and the
   // original mailbox in To:, so preferring To: would lose the key entirely.
-  const userId = await resolveInboundUser(
-    [data.envelopeTo ?? null, data.to ?? null],
-    data.from
-  );
+  const userId = await resolveInboundUser([envelopeTo, to], from);
 
   const email = await prisma.rawEmail.create({
     data: {
       userId,
-      fromAddress: data.from,
-      toAddress: data.envelopeTo ?? data.to ?? null,
-      subject: data.subject,
+      fromAddress: from,
+      toAddress: envelopeTo || to || null,
+      subject: header(data.subject, 1000),
       body,
-      receivedAt: Number.isNaN(receivedAt.getTime()) ? new Date() : receivedAt,
+      receivedAt: instant.safeParse(data.receivedAt).data ?? new Date(),
     },
   });
 
-  // Unrouted emails are never parsed — rules are per-user.
-  const outcome: ParseOutcome = userId
-    ? await applyParserRules(email)
-    : { status: "unparsed" };
+  // Unrouted emails are never parsed — rules are per-user. The email is saved by
+  // now, so a failure here must not make the provider send it again: it waits in
+  // the review queue, where it can be re-parsed.
+  const outcome = await applyParserRules(email).catch((e): ParseOutcome => {
+    console.error(`[inbound-email] parsing ${email.id} failed`, e);
+    return { status: "unparsed" };
+  });
   return { id: email.id, outcome };
 }

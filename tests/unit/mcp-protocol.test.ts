@@ -91,7 +91,7 @@ describe("tool catalog", () => {
       expect(descriptor.inputSchema.type).toBe("object");
       expect(descriptor.inputSchema.properties).toBeTypeOf("object");
       // No meta-schema pointer on the wire, and no open-world claims.
-      expect(descriptor.inputSchema.$schema).toBeUndefined();
+      expect(descriptor.inputSchema).not.toHaveProperty("$schema");
       expect(descriptor.annotations.openWorldHint).toBe(false);
     }
   });

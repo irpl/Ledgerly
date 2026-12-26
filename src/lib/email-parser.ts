@@ -1,9 +1,13 @@
 // Server-only: parse bank-alert emails into pending-review transactions (§5.5).
+import { runInNewContext } from "node:vm";
 import PostalMime from "postal-mime";
 import { prisma } from "@/lib/prisma";
-import { Prisma, type RawEmail } from "@/generated/prisma/client";
+import type { Prisma, RawEmail } from "@/generated/prisma/client";
 import { upsertVendor } from "@/lib/transactions";
+import { localDayStart } from "@/lib/dates";
+import { AppError, found, isUniqueViolation } from "@/lib/errors";
 import { majorToMinor } from "@/lib/money";
+import { instant } from "@/lib/validation";
 
 export type ParsedMime = {
   from: string;
@@ -20,6 +24,8 @@ export type ParsedMime = {
  * the envelope headers that would otherwise pollute rule matching.
  */
 export async function parseRawMime(raw: string): Promise<ParsedMime> {
+  // Parsing time grows with the square of the number of parts.
+  if ((raw.match(/^--/gm)?.length ?? 0) > 500) throw new AppError("The email has too many parts.");
   const email = await PostalMime.parse(raw);
   return {
     from: email.from?.address ?? email.from?.name ?? "",
@@ -31,14 +37,16 @@ export async function parseRawMime(raw: string): Promise<ParsedMime> {
   };
 }
 
-/** Crude HTML → text for alert emails that arrive without a text part. */
+/**
+ * Crude HTML → text for alert emails that arrive without a text part. Anyone can
+ * send one, so no pattern here may rescan the rest of the text from every "<".
+ */
 export function htmlToText(html: string): string {
   return html
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<(style|script)\b[\s\S]*?(<\/\1>|$)/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
+    .replace(/<[^<>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
@@ -52,11 +60,10 @@ export function htmlToText(html: string): string {
 
 /** "JMD 4,512.35" / "$4,512.35" → minor units, or null. */
 export function parseAmount(raw: string): number | null {
-  const cleaned = raw.replace(/[^0-9.]/g, "");
-  if (!cleaned) return null;
-  const value = parseFloat(cleaned);
-  if (Number.isNaN(value) || value <= 0) return null;
-  return majorToMinor(value);
+  // A dot that ends a currency code ("JMD. 4,512.35") is not a decimal point.
+  const number = /\d[\d,]*(\.\d+)?|(?<![A-Za-z])\.\d+/.exec(raw.replace(/(\d) (?=\d{3})/g, "$1"));
+  const minor = majorToMinor(Number(number?.[0].replaceAll(",", "")));
+  return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
 }
 
 const MONTHS: Record<string, number> = {
@@ -64,44 +71,33 @@ const MONTHS: Record<string, number> = {
   jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
 };
 
-/** Best-effort date parsing for common bank formats; null if unparseable. */
+/** Local midnight on a day of the calendar, or null when there is no such day. */
+function calendarDay(year: string, month: string | number, day: string): Date | null {
+  return localDayStart(`${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`);
+}
+
+/** Best-effort date parsing for common bank formats; null when it is no real date. */
 export function parseEmailDate(raw: string): Date | null {
   const trimmed = raw.trim();
   // dd-MMM-yyyy or dd MMM yyyy (e.g. "02-Jul-2026")
   let m = /^(\d{1,2})[-\s/]([A-Za-z]{3,})[-\s/](\d{4})/.exec(trimmed);
-  if (m) {
-    const month = MONTHS[m[2].slice(0, 3).toLowerCase()];
-    if (month !== undefined) {
-      const d = new Date(parseInt(m[3], 10), month, parseInt(m[1], 10));
-      if (!Number.isNaN(d.getTime())) return d;
-    }
-  }
-  // yyyy-mm-dd
-  m = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
-  if (m) {
-    const d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
-    if (!Number.isNaN(d.getTime())) return d;
-  }
-  // dd/mm/yyyy (day-first — JM convention)
+  if (m) return calendarDay(m[3], (MONTHS[m[2].slice(0, 3).toLowerCase()] ?? NaN) + 1, m[1]);
+  // yyyy-mm-dd; one with a time ("…T02:30Z") is an exact moment and is read as such below.
+  m = /^(\d{4})-(\d{2})-(\d{2})(?!T\d)/i.exec(trimmed);
+  if (m) return calendarDay(m[1], m[2], m[3]);
+  // dd/mm/yyyy (day-first — JM convention), or mm/dd/yyyy when it can only be that
   m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(trimmed);
-  if (m) {
-    const d = new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10));
-    if (!Number.isNaN(d.getTime())) return d;
-  }
-  const fallback = new Date(trimmed);
-  return Number.isNaN(fallback.getTime()) ? null : fallback;
+  if (m) return calendarDay(m[3], m[2], m[1]) ?? calendarDay(m[3], m[1], m[2]);
+  return instant.safeParse(trimmed).data ?? null;
 }
 
+const OUTFLOW = /\b(debit|purchase|withdr|spen[dt])|\b(dr|out|outflow|outgoing)\b/i;
+const INFLOW = /\b(credit|deposit|receiv|refund)|\b(cr|in|inflow|incoming)\b/i;
+
 function parseDirection(raw: string | undefined): "outflow" | "inflow" | null {
-  if (!raw) return null;
-  const v = raw.trim().toLowerCase();
-  if (["debit", "debited", "dr", "out", "purchase", "withdrawal", "spent"].some((k) => v.includes(k))) {
-    return "outflow";
-  }
-  if (["credit", "credited", "cr", "in", "deposit", "received", "refund"].some((k) => v.includes(k))) {
-    return "inflow";
-  }
-  return null;
+  const words = raw?.replaceAll("_", " ") ?? "";
+  if (OUTFLOW.test(words)) return "outflow";
+  return INFLOW.test(words) ? "inflow" : null;
 }
 
 export type RuleAttempt = { ruleId: string; ruleName: string; reason: string };
@@ -125,18 +121,28 @@ type Extracted = {
   merchant: string | null;
 };
 
+/**
+ * Run a pattern the user wrote. One that backtracks without end is stopped, or
+ * it would freeze the app for everyone.
+ */
+function runPattern(pattern: string, text: string): RegExpExecArray | null {
+  const re = new RegExp(pattern, "i");
+  return runInNewContext("re.exec(text)", { re, text }, { timeout: 500 });
+}
+
 /** Run one rule's body pattern; a string is the reason it didn't fit. */
 function extract(
   rule: { bodyPattern: string; defaultDirection: string },
   email: RawEmail
 ): Extracted | string {
-  let bodyRe: RegExp;
+  let match: RegExpExecArray | null;
   try {
-    bodyRe = new RegExp(rule.bodyPattern, "i");
-  } catch {
-    return "body pattern is not a valid regex";
+    match = runPattern(rule.bodyPattern, email.body);
+  } catch (e) {
+    return e instanceof SyntaxError
+      ? "body pattern is not a valid regex"
+      : "body pattern took too long to run";
   }
-  const match = bodyRe.exec(email.body);
   if (!match?.groups?.amount) return "body pattern did not match or has no `amount` group";
   const amountMinor = parseAmount(match.groups.amount);
   if (amountMinor === null) return `could not parse amount "${match.groups.amount}"`;
@@ -147,6 +153,21 @@ function extract(
     occurredAt: (match.groups.date ? parseEmailDate(match.groups.date) : null) ?? email.receivedAt,
     merchant: match.groups.merchant?.trim() || null,
   };
+}
+
+/** The category last used with a vendor, unless it is for money going the other way. */
+async function rememberedCategory(
+  tx: Prisma.TransactionClient,
+  vendorId: string | null,
+  direction: Extracted["direction"]
+): Promise<string | null> {
+  if (!vendorId) return null;
+  const { defaultCategory } = await tx.vendor.findUniqueOrThrow({
+    where: { id: vendorId },
+    select: { defaultCategory: { select: { id: true, kind: true } } },
+  });
+  const wrongKind = direction === "outflow" ? "income" : "expense";
+  return defaultCategory && defaultCategory.kind !== wrongKind ? defaultCategory.id : null;
 }
 
 /**
@@ -172,13 +193,11 @@ export async function applyParserRules(email: RawEmail): Promise<ParseOutcome> {
     // anyone else, whatever its body pattern would match.
     if (!from.includes(rule.senderMatch.toLowerCase())) continue;
     if (rule.subjectPattern) {
-      let subjectRe: RegExp;
       try {
-        subjectRe = new RegExp(rule.subjectPattern, "i");
+        if (!runPattern(rule.subjectPattern, email.subject)) continue;
       } catch {
         continue;
       }
-      if (!subjectRe.test(email.subject)) continue;
     }
 
     const result = extract(rule, email);
@@ -191,12 +210,14 @@ export async function applyParserRules(email: RawEmail): Promise<ParseOutcome> {
     const signed = direction === "outflow" ? -BigInt(amountMinor) : BigInt(amountMinor);
     const transaction = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const vendorId = await upsertVendor(tx, email.userId!, merchant, null);
+      const categoryId = await rememberedCategory(tx, vendorId, direction);
       const created = await tx.transaction.create({
         data: {
           accountId: rule.accountId,
           amount: signed,
           occurredAt,
           vendorId,
+          categoryId,
           description: merchant ?? email.subject,
           source: "email",
           status: "pending_review",
@@ -245,15 +266,34 @@ export function describeFailure(attempts: RuleAttempt[]): string {
   return `${head}: ${attempts.map((a) => `"${a.ruleName}" — ${a.reason}`).join("; ")}`;
 }
 
+const ALREADY_PARSED = "This email already created a transaction.";
+
 /**
- * True when `error` came from losing a race to parse this email: two manual
- * re-parses can both pass the "no transaction yet" check, and the unique
- * `Transaction.rawEmailId` then rejects the second insert. Any other unique
- * violation (or none) returns false, so the caller rethrows it.
+ * Run the owner's rules on an email that has no transaction yet: after a rule
+ * was fixed, or once an admin has routed it to `owner`.
  */
-export async function lostParseRace(error: unknown, emailId: string): Promise<boolean> {
-  if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) {
-    return false;
+export async function reparseEmail(
+  where: Prisma.RawEmailWhereInput & { id: string },
+  owner?: string
+): Promise<ParseOutcome> {
+  const email = found(
+    await prisma.rawEmail.findFirst({ where, include: { transaction: true } }),
+    "email",
+    where.id
+  );
+  if (email.transaction) throw new AppError(ALREADY_PARSED, 409);
+  if (owner) {
+    await prisma.rawEmail.update({ where: { id: email.id }, data: { userId: owner } });
+    email.userId = owner;
   }
-  return (await prisma.transaction.count({ where: { rawEmailId: emailId } })) > 0;
+  try {
+    return await applyParserRules(email);
+  } catch (e) {
+    // Two re-parses at once both pass the check above; the unique
+    // Transaction.rawEmailId then rejects the second insert.
+    const raced =
+      isUniqueViolation(e) &&
+      (await prisma.transaction.count({ where: { rawEmailId: email.id } })) > 0;
+    throw raced ? new AppError(ALREADY_PARSED, 409) : e;
+  }
 }
