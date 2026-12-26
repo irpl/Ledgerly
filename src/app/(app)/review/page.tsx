@@ -63,7 +63,7 @@ export default async function ReviewPage() {
     <Page title="Review">
       <p className="text-sm text-muted max-w-2xl">
         Bank-alert emails land here first. Nothing affects a balance until you confirm
-        it. Emails that no rule matched can be turned into rules below.
+        it. Emails that no rule matched can be recorded by hand or turned into rules below.
       </p>
       <ReviewQueue
         pending={pending.map((t) => ({
@@ -74,6 +74,7 @@ export default async function ReviewPage() {
         }))}
         unmatchedEmails={emails.map((e) => ({
           ...e,
+          missingAmount: !/\d\.\d{2}\b/.test(e.body),
           receivedAt: localDate(e.receivedAt),
           body: e.body.length > 4000 ? `${e.body.slice(0, 4000)}…` : e.body,
         }))}

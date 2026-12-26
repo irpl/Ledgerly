@@ -61,14 +61,14 @@ export async function deleteCategory(userId: string, id: string): Promise<number
         409
       );
     }
-    const pastBudgets =
+    const otherBudgets =
       (await tx.budgetLineRevision.count({ where: { categoryId: id } })) +
       (await tx.budgetPeriodActual.count({
         where: { categoryId: id, budgetOverride: { not: null } },
       }));
-    if (pastBudgets > 0) {
+    if (otherBudgets > 0) {
       throw new AppError(
-        `"${name}" has budgets saved for past months, which deleting it would erase. Rename it instead.`,
+        `"${name}" has budgets saved for other months, which deleting it would erase. Rename it instead.`,
         409
       );
     }

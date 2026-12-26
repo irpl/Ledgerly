@@ -386,7 +386,7 @@ describe("budget history", () => {
     await updateBudgetLine(userId, id, { categoryId: after.id });
     await deleteBudgetLine(userId, id);
     expect(await deleteCategory(userId, after.id)).toBe(0);
-    await expect(deleteCategory(userId, before.id)).rejects.toThrow("past months");
+    await expect(deleteCategory(userId, before.id)).rejects.toThrow("other months");
     expect((await getCategoryBudgetForPeriod(userId, "2020-02", before.id)).budgeted).toBe(5_000);
   });
 
@@ -395,7 +395,7 @@ describe("budget history", () => {
     const { id } = await createBudgetLine(userId, await line(gym.id));
     await prisma.budgetLineRevision.updateMany({ data: { effectivePeriod: "2020-01" } });
     await prisma.budgetLine.delete({ where: { id } });
-    await expect(deleteCategory(userId, gym.id)).rejects.toThrow("past months");
+    await expect(deleteCategory(userId, gym.id)).rejects.toThrow("other months");
     await prisma.budgetLineRevision.deleteMany();
     expect(await deleteCategory(userId, gym.id)).toBe(0);
   });

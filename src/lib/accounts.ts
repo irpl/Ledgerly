@@ -98,13 +98,15 @@ export async function updateAccount(
         account: { userId },
         OR: [
           { accountId: id },
-          { loanPayment: { accountId: id } },
+          { loanPayments: { some: { accountId: id } } },
           { category: { budgetLines: { some: { loanAccountId: id } } } },
+          { category: { budgetLines: { some: { loanSplits: { some: { accountId: id } } } } } },
         ],
       };
       touched.push(...(await syncLoanPayments(tx, payments)));
     }
     if (type !== "loan") {
+      await tx.budgetLineSplit.deleteMany({ where: { budgetLine: { loanAccountId: id } } });
       await tx.budgetLine.updateMany({
         where: { loanAccountId: id },
         data: { loanAccountId: null, loanLinkedFrom: null },

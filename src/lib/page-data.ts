@@ -2,7 +2,12 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { toAccountDTO } from "@/lib/accounts";
 import { localDate } from "@/lib/dates";
-import { parseBudgetPeriodLabel, resolveBudgetPeriod } from "@/lib/period";
+import {
+  MAX_PERIODS_AHEAD,
+  parseBudgetPeriodLabel,
+  resolveBudgetPeriod,
+  shiftBudgetPeriod,
+} from "@/lib/period";
 import { prisma } from "@/lib/prisma";
 import { listVendors } from "@/lib/transactions";
 
@@ -60,13 +65,23 @@ export async function budgetPeriod(userId: string, month: string | undefined) {
   const startDay = await budgetStartDay(userId);
   const current = resolveBudgetPeriod(startDay);
   const period = (month && parseBudgetPeriodLabel(month, startDay)) || current;
-  return { ...period, startDay, current: current.label, isPast: period.label < current.label };
+  return {
+    ...period,
+    startDay,
+    current: current.label,
+    /** The furthest one ahead that can be planned. */
+    last: shiftBudgetPeriod(current.label, MAX_PERIODS_AHEAD),
+    isPast: period.label < current.label,
+  };
 }
 
-/** The Transactions page's filter for confirmed spending in [start, end), in one currency. */
+/**
+ * The Transactions page's filter for an expense category's spending in [start, end), in one
+ * currency: money back counts too. Any other category also needs `direction=out`.
+ */
 export function spendingQuery({ start, end }: { start: Date; end: Date }, currency: string): string {
   const lastDay = new Date(end);
   lastDay.setDate(lastDay.getDate() - 1);
   const dates = `from=${localDate(start)}&to=${localDate(lastDay)}`;
-  return `direction=out&status=confirmed&currency=${currency}&${dates}`;
+  return `status=confirmed&currency=${currency}&${dates}`;
 }

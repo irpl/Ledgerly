@@ -18,13 +18,13 @@ const find = (id: string, userId: string) =>
 
 type Found = NonNullable<Awaited<ReturnType<typeof find>>>;
 
-/** A payment a loan-linked budget line made, which follows its source transaction. */
+/** A payment or interest charge a loan-linked budget line made, which follows its source transaction. */
 async function LoanPayment({ payment, userId }: { payment: Found; userId: string }) {
   const { account, occurredAt, description } = payment;
   const amount = Number(payment.amount);
   const source = await find(payment.loanSourceId!, userId);
   return (
-    <Page title="Loan payment">
+    <Page title={amount < 0 ? "Loan interest" : "Loan payment"}>
       <div className="card max-w-lg space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -39,8 +39,8 @@ async function LoanPayment({ payment, userId }: { payment: Found; userId: string
           </div>
         </div>
         <p className="text-xs text-muted">
-          This payment was added because its budget line pays down this loan. It follows the
-          transaction it came from: edit or delete that one to change it.
+          This was added because a budget line pays down a loan. It follows the transaction it
+          came from: edit or delete that one to change it.
         </p>
         {source && (
           <Link href={`/transactions/${source.id}/edit`} className="btn-ghost w-fit">

@@ -43,6 +43,8 @@ function budgetLineView(line: Parameters<typeof toBudgetLineDTO>[0]) {
     /** amount × occurrences per year ÷ 12 — what the line really costs each month. */
     monthlyEquivalent: toMajor(normalizedMonthly),
     loanAccount: loanAccountName,
+    /** How each payment is shared between accounts; set in the app. */
+    loanSplits: dto.loanSplits.map((split) => ({ ...split, amount: toMajor(split.amount) })),
   };
 }
 
@@ -52,7 +54,7 @@ const incomeView = (entry: IncomePlanDTO) => ({
 });
 
 const lineArgs = budgetLineInput
-  .omit({ countPast: true })
+  .omit({ countPast: true, loanSplits: true, effectivePeriod: true })
   .extend({ countPastTransactions: budgetLineInput.shape.countPast });
 
 export const budgetTools = [
@@ -147,7 +149,8 @@ export const budgetTools = [
     handler: async (_args, { userId }) => {
       const bills = await getBills(userId, localDate());
       return {
-        bills: bills.map((bill) => ({ ...bill, amount: toMajor(bill.amount) })),
+        // The whole paid history is for the dashboard's calendar; lastPaid is enough here.
+        bills: bills.map((bill) => ({ ...bill, paid: undefined, amount: toMajor(bill.amount) })),
         /** Bills with at least one date overdue or due within the next few days. */
         needingAttention: bills.filter((bill) => bill.dueCount > 0).length,
       };
@@ -208,7 +211,8 @@ export const budgetTools = [
       "Planned versus actual spending per category for one budget period. Past periods keep the budget allocations " +
       "that were active in that period (later edits to budget lines only apply from the current period onward). " +
       "Periods follow the user's own anchor day (Settings → Budget period), so they are not always calendar months " +
-      "— the returned range says exactly what was measured. Only confirmed, non-transfer expenses count as actual.",
+      "— the returned range says exactly what was measured. Only confirmed, non-transfer expenses count as actual, less any " +
+      "refunds in the same category.",
     // Asking also saves the period's BudgetPeriodActual snapshot, as opening
     // /budget does. That is derived data, so the tool still counts as read-only.
     readOnly: true,

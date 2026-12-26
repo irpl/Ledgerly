@@ -7,7 +7,7 @@ import {
   syncLoanPayments,
 } from "@/lib/loan-links";
 import { recomputeBalances, updateAccount } from "@/lib/accounts";
-import { resyncLoanCategories } from "@/lib/budget";
+import { resyncLoanCategories, updateBudgetLine } from "@/lib/budget";
 import { deleteTransaction } from "@/lib/ledger";
 
 const syncLoanPayment = (id: string) =>
@@ -83,12 +83,78 @@ describe("loan-linked budget lines", () => {
     const tx = await spend(checking.id, category.id, -4_500_000n);
     await syncLoanPayment(tx.id);
 
-    const mirror = await prisma.transaction.findUniqueOrThrow({ where: { loanSourceId: tx.id } });
+    const mirror = await prisma.transaction.findFirstOrThrow({ where: { loanSourceId: tx.id } });
     expect(mirror.accountId).toBe(loan.id);
     expect(mirror.amount).toBe(4_500_000n);
     // Its own transfer group keeps it out of income/expense rollups.
     expect(mirror.transferGroupId).not.toBeNull();
     expect(await loanBalance(loan.id)).toBe(-95_500_000n);
+  });
+
+  it("splits payments, charging each loan a month's interest on what it still owes", async () => {
+    const { user, checking, loan, category, line } = await setup({ countPast: true });
+    await prisma.loanDetails.create({
+      data: {
+        accountId: loan.id,
+        loanKind: "auto",
+        originalPrincipal: 120_000_000n,
+        interestRate: 12,
+        termMonths: 60,
+        startDate: new Date("2025-01-01"),
+        monthlyPayment: 4_000_000n,
+      },
+    });
+    const savings = await prisma.account.create({
+      data: { userId: user.id, name: "Savings", type: "savings", currency: "JMD" },
+    });
+    // Recorded newest first; the re-sync still has to work oldest first.
+    const second = await spend(checking.id, category.id, -4_500_000n, { occurredAt: new Date("2026-10-15") });
+    const first = await spend(checking.id, category.id, -4_500_000n, { occurredAt: new Date("2026-09-15") });
+    const loanSplits = [
+      { accountId: loan.id, amount: 4_000_000n },
+      { accountId: savings.id, amount: 500_000n },
+    ];
+    await updateBudgetLine(user.id, line.id, { loanSplits });
+    await resync(user.id, category.id);
+
+    const interest = await prisma.transaction.findFirstOrThrow({
+      where: { loanSourceId: first.id, amount: { lt: 0 } },
+    });
+    expect(interest.amount).toBe(-1_000_000n);
+    expect(await prisma.transaction.count({ where: { loanSourceId: second.id } })).toBe(3);
+    expect(await loanBalance(loan.id)).toBe(-93_970_000n);
+    expect(await loanBalance(savings.id)).toBe(1_000_000n);
+
+    await deleteTransaction(user.id, second.id);
+    expect(await loanBalance(loan.id)).toBe(-97_000_000n);
+    expect(await loanBalance(savings.id)).toBe(500_000n);
+
+    // Without the split, the whole payment is the loan's again.
+    await updateBudgetLine(user.id, line.id, { loanSplits: [] });
+    expect(await loanBalance(loan.id)).toBe(-95_500_000n);
+    expect(await loanBalance(savings.id)).toBe(0n);
+  });
+
+  it("refuses a split that misses the loan, pays itself or uses someone else's account", async () => {
+    const { user, checking, loan, line } = await setup();
+    const theirs = await prisma.account.create({
+      data: { userId: (await createTestUser()).id, name: "Theirs", type: "savings", currency: "JMD" },
+    });
+    const dollars = await prisma.account.create({
+      data: { userId: user.id, name: "Dollars", type: "savings", currency: "USD" },
+    });
+    const split = (...ids: string[]) =>
+      updateBudgetLine(user.id, line.id, {
+        loanSplits: ids.map((accountId) => ({ accountId, amount: 1n })),
+      });
+    await expect(split(dollars.id)).rejects.toThrow("include the loan");
+    await expect(split(loan.id, loan.id)).rejects.toThrow("once");
+    await expect(split(loan.id, checking.id)).rejects.toThrow("account that pays");
+    await expect(split(loan.id, theirs.id)).rejects.toThrow("your own accounts");
+    await expect(split(loan.id, dollars.id)).rejects.toThrow("one currency");
+    await split(loan.id);
+    // Taking the loan off the line takes its split along.
+    expect((await updateBudgetLine(user.id, line.id, { loanAccountId: null })).loanSplits).toEqual([]);
   });
 
   it("waits for a pending transaction to be confirmed", async () => {

@@ -1,14 +1,16 @@
 import { Download } from "lucide-react";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/current-user";
 import { MAX_BUDGET_START_DAY, formatBudgetPeriod, resolveBudgetPeriod } from "@/lib/period";
+import { THEME_COOKIE } from "@/lib/themes";
 import { ProfileForm } from "@/components/settings/profile-form";
 import { PasswordForm } from "@/components/settings/password-form";
 import { InboundEmailCard } from "@/components/settings/inbound-email-card";
 import { BudgetPeriodForm } from "@/components/settings/budget-period-form";
 import { OtherSessions } from "@/components/settings/other-sessions";
 import { McpAccess } from "@/components/settings/mcp-access";
+import { ThemePicker } from "@/components/settings/theme-picker";
 import { UserManagement } from "@/components/settings/user-management";
 import { Page, Section, also } from "@/components/ui";
 
@@ -85,6 +87,9 @@ export default async function SettingsPage() {
     <Page title="Settings" className="space-y-8">
       <Section title="Profile">
         <ProfileForm email={user.email} displayName={user.displayName} />
+      </Section>
+      <Section title="Theme">
+        <ThemePicker initial={(await cookies()).get(THEME_COOKIE)?.value} />
       </Section>
       <Section title="Password">
         <PasswordForm />

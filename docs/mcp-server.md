@@ -74,6 +74,10 @@ Things worth knowing when reading the output:
   currencies — there is no FX conversion (spec §3.1 is still unbuilt).
 - **Transfers are not spending.** `create_transfer` and `update_transfer` write
   both legs together, and every income/expense rollup excludes them.
+- **Money back lowers spending.** An "in" transaction under an expense category
+  (a refund, a friend paying you back) reduces that category and is not income.
+- **Loan splits and scheduled changes are set in the app.** `list_budget_lines` shows a
+  line's `loanSplits`; `update_budget_line` changes a line from the current period only.
 - **Pending money is not in the totals.** `list_transactions` lists transactions still
   waiting for review, but totals only confirmed ones unless `status` asks for pending.
 - **Email-sourced transactions arrive `pending_review`** and do not move a

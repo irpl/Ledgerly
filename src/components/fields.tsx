@@ -47,10 +47,10 @@ export const options = (list: readonly Option[]) =>
 
 /** `children` are extra options before the list, such as "none". */
 export function SelectField({
-  list,
+  list = [],
   children,
   ...props
-}: FieldProps<"select"> & { list: readonly Option[] }) {
+}: FieldProps<"select"> & { list?: readonly Option[] }) {
   return (
     <Field {...(props as FieldProps<"input">)} as="select">
       {children}
@@ -64,6 +64,28 @@ export const accountOptions = (accounts: { id: string; name: string; currency: s
 
 export const nameOptions = (items: { id: string; name: string }[]) =>
   items.map((i): Option => [i.id, i.name]);
+
+type CategoryChoice = { id: string; name: string; kind: string };
+
+/** The categories for money in or out. The `chosen` one is always there, so what is shown is what gets saved. */
+export function CategoryOptions({
+  categories,
+  moneyIn,
+  chosen,
+}: {
+  categories: CategoryChoice[];
+  moneyIn: boolean;
+  chosen: string;
+}) {
+  const of = (fits: (c: CategoryChoice) => boolean) => options(nameOptions(categories.filter(fits)));
+  if (!moneyIn) return of((c) => c.kind !== "income" || c.id === chosen);
+  return (
+    <>
+      {of((c) => c.kind !== "expense")}
+      <optgroup label="Refund or payback (lowers spending)">{of((c) => c.kind === "expense")}</optgroup>
+    </>
+  );
+}
 
 /** A choice from a fixed set and its labels, in the set's order. */
 export const labelOptions = <K extends string>(keys: readonly K[], labels: Record<K, string>) =>

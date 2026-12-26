@@ -8,6 +8,12 @@ import { REPORTING_CURRENCY } from "@/lib/reporting-currency";
 import { transactionTotals, transactionWhere } from "@/lib/transaction-search";
 import { requireUserId } from "@/lib/current-user";
 import { localDate } from "@/lib/dates";
+import {
+  MAX_PERIODS_AHEAD,
+  formatBudgetPeriod,
+  parseBudgetPeriodLabel,
+  shiftBudgetPeriod,
+} from "@/lib/period";
 import { budgetPeriod, loadAccounts, loadCategories, spendingQuery } from "@/lib/page-data";
 import { BudgetActualTable } from "@/components/budget-actual-table";
 import { BudgetLines } from "@/components/budget-lines";
@@ -55,18 +61,27 @@ export default async function BudgetPage(props: { searchParams: Promise<{ month?
   const userId = await requireUserId();
   const period = await budgetPeriod(userId, (await props.searchParams).month);
 
-  const [comparisons, lineRows, income, categories, accounts] = await Promise.all([
+  const [comparisons, lineRows, changes, income, categories, accounts] = await Promise.all([
     compare(userId, period),
     prisma.budgetLine.findMany({
       where: { userId },
       include: BUDGET_LINE_INCLUDE,
       orderBy: [{ active: "desc" }, { name: "asc" }],
     }),
+    prisma.budgetLineRevision.findMany({
+      where: { userId, scheduled: true },
+      orderBy: { effectivePeriod: "asc" },
+    }),
     listIncomePlan(userId),
     loadCategories(userId, [{ name: "asc" }, { kind: "asc" }]),
     loadAccounts(userId, {}),
   ]);
   const lines = lineRows.map(toBudgetLineDTO);
+  const range = (label: string) => parseBudgetPeriodLabel(label, period.startDay)!;
+  const coming = Array.from({ length: MAX_PERIODS_AHEAD }, (_, i) => {
+    const label = shiftBudgetPeriod(period.current, i + 1);
+    return [label, formatBudgetPeriod(range(label))] as const;
+  });
 
   // Cash/credit split, grouped by funding-account currency (§5.4).
   const planned = new Map<string, { cash: number; credit: number }>();
@@ -132,6 +147,13 @@ export default async function BudgetPage(props: { searchParams: Promise<{ month?
             the pencil to adjust a category for {period.label}.
           </p>
         )}
+        {period.label > period.current && (
+          <p className="text-xs text-muted mb-3">
+            Coming period:{" "}
+            {formatMoney(comparisons[0].rows.reduce((sum, r) => sum + r.budgeted, 0), REPORTING_CURRENCY)}{" "}
+            planned. To change it, edit a budget line below and choose when it starts.
+          </p>
+        )}
         <div className="space-y-4">
           {comparisons.map(({ currency, rows, uncategorised }) => (
             <div key={currency}>
@@ -150,7 +172,7 @@ export default async function BudgetPage(props: { searchParams: Promise<{ month?
                   <span className="amount">{formatMoney(uncategorised, currency)}</span> spent
                   without a category.{" "}
                   <Link
-                    href={`/transactions?category=none&${spendingQuery(period, currency)}`}
+                    href={`/transactions?category=none&direction=out&${spendingQuery(period, currency)}`}
                     className="text-secondary underline"
                   >
                     Add categories
@@ -167,6 +189,14 @@ export default async function BudgetPage(props: { searchParams: Promise<{ month?
         categories={categories.filter((c) => c.kind !== "income")}
         accounts={accounts}
         today={localDate()}
+        coming={coming}
+        scheduled={changes.map((change) => ({
+          budgetLineId: change.budgetLineId,
+          period: change.effectivePeriod,
+          starts: localDate(range(change.effectivePeriod).start),
+          normalizedMonthly: Number(change.normalizedMonthly),
+          active: change.active,
+        }))}
       />
       <IncomePlan items={income} currency={REPORTING_CURRENCY} />
     </Page>

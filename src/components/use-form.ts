@@ -26,7 +26,8 @@ type SendOptions = {
 };
 
 /**
- * The state around a request: `busy` while it runs, then `done`, or the `error` to show.
+ * The state around a request: `busy` while it runs, then `done`, or the `error` to show
+ * (`errorField` is the field it is about, when the server named one).
  * `run` and `attempt` return the response body, or null when the request failed.
  */
 export function useSend({ to, refresh = true, alert = false }: SendOptions = {}) {
@@ -46,11 +47,13 @@ export function useSend({ to, refresh = true, alert = false }: SendOptions = {})
   }, []);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<string>();
 
   function fail(message: string | null) {
     changes.current++;
     setDone(false);
     setError(message);
+    setErrorField(undefined);
   }
 
   async function attempt<T>(request: () => Promise<SendResult<T>>): Promise<T | null> {
@@ -59,7 +62,9 @@ export function useSend({ to, refresh = true, alert = false }: SendOptions = {})
     setBusy(true);
     fail(null);
     const sent = changes.current;
-    const result = await request().catch(() => ({ data: null, error: UNREACHABLE }));
+    const result = await request().catch(
+      (): SendResult<T> => ({ data: null, error: UNREACHABLE })
+    );
     // Once saved, it stays busy while the next page loads.
     if (!to || result.error !== null) {
       running.current = false;
@@ -68,6 +73,7 @@ export function useSend({ to, refresh = true, alert = false }: SendOptions = {})
     if (result.error !== null) {
       if (alert) window.alert(result.error);
       else setError(result.error);
+      setErrorField(result.field);
       return null;
     }
     setDone(changes.current === sent);
@@ -87,7 +93,7 @@ export function useSend({ to, refresh = true, alert = false }: SendOptions = {})
     if (window.confirm(question)) void run(url, "DELETE", undefined, fallback);
   }
 
-  return { busy, done, error, fail, attempt, run, save, confirmDelete };
+  return { busy, done, error, errorField, fail, attempt, run, save, confirmDelete };
 }
 
 /**

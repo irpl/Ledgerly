@@ -4,12 +4,13 @@ import { useState, type ReactNode } from "react";
 import { Landmark, CalendarClock, type LucideIcon } from "lucide-react";
 import type { AccountDTO } from "@/lib/account-shared";
 import type { CategoryDTO } from "@/lib/category-shared";
-import type { BudgetLineDTO } from "@/lib/budget-shared";
+import type { BudgetLineDTO, ScheduledChange } from "@/lib/budget-shared";
 import { FREQUENCY_LABELS } from "@/lib/budget-shared";
 import { dayFromISO, isoFromDay, nextScheduled, formatDueDate } from "@/lib/bills-shared";
 import { formatMoney } from "@/lib/money";
 import { AddSection } from "@/components/add-section";
 import { BudgetLineForm, PAYMENT_LABELS } from "@/components/budget-line-form";
+import type { Option } from "@/components/fields";
 import { RowActions, Table, Tag } from "@/components/ui";
 import { closeForm, useSend } from "@/components/use-form";
 
@@ -18,6 +19,10 @@ type Shared = {
   accounts: AccountDTO[];
   /** "YYYY-MM-DD", the server's local date, so server and browser render the same text. */
   today: string;
+  /** The coming budget periods a change can start in. */
+  coming: Option[];
+  /** Changes still to come, soonest first. */
+  scheduled: ScheduledChange[];
 };
 
 /** Only from lg up: md still has the sidebar. */
@@ -37,6 +42,7 @@ function BudgetLineRow({
   showCurrency,
   columns,
   today,
+  scheduled,
   ...choices
 }: Shared & {
   line: BudgetLineDTO;
@@ -97,13 +103,36 @@ function BudgetLineRow({
       <td className="p-3">
         <span className="font-medium">{line.name}</span>
         {!line.active && <Tag>paused</Tag>}
-        {line.loanAccountName && <Note Icon={Landmark}>Pays down {line.loanAccountName}</Note>}
+        {line.loanAccountName && (
+          <Note Icon={Landmark}>
+            {line.loanSplits.length > 0
+              ? `Split between ${line.loanSplits.map((split) => split.accountName).join(", ")}`
+              : `Pays down ${line.loanAccountName}`}
+          </Note>
+        )}
         {line.dueDate && (
           <Note Icon={CalendarClock}>
             {line.active ? `Next due ${nextDue(line.dueDate)}` : "No reminders while paused"}
             {line.billMatch ? ` · paid to “${line.billMatch}”` : " · ticked off by hand"}
           </Note>
         )}
+        {scheduled
+          .filter((change) => change.budgetLineId === line.id)
+          .map(({ period, starts, active, normalizedMonthly }) => (
+            <Note key={period} Icon={CalendarClock}>
+              From {formatDueDate(starts, today)}:{" "}
+              {active ? `${money(normalizedMonthly)}/mo` : "paused"}
+              <button
+                type="button"
+                onClick={() => run(`${url}/scheduled`, "DELETE", { period })}
+                disabled={busy}
+                className="ml-1 rounded underline cursor-pointer hover:text-foreground focus-ring"
+                aria-label={`Cancel the change to ${line.name} from ${formatDueDate(starts, today)}`}
+              >
+                Cancel
+              </button>
+            </Note>
+          ))}
         <div className="lg:hidden mt-1 text-xs text-muted">
           {line.categoryName} · {paidBy} · {line.fundingAccountName}
           <br />

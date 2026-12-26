@@ -7,6 +7,7 @@
 // sent by something the user gave it to.
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateToken, bearerFromHeader, touchToken } from "@/lib/api-tokens";
+import { applyScheduledBudgetChanges } from "@/lib/budget";
 import {
   ErrorCode,
   LATEST_PROTOCOL_VERSION,
@@ -43,6 +44,9 @@ export async function POST(req: NextRequest) {
   const token = await authenticateToken(raw);
   if (!token) return unauthorized("That API token is unknown, revoked, or expired.");
   touchToken(token.tokenId);
+  await applyScheduledBudgetChanges(token.userId, token.budgetStartDay).catch((e) =>
+    console.error("Applying scheduled budget changes failed", e)
+  );
 
   let body: unknown;
   try {

@@ -1,4 +1,7 @@
-export type SendResult<T> = { data: T; error: null } | { data: null; error: string };
+export type SendResult<T> =
+  | { data: T; error: null }
+  /** `field` is the one the server refused, when it named one. */
+  | { data: null; error: string; field?: string };
 
 /** Shown on the form that failed to save, so what was typed is still there. */
 export const SIGNED_OUT = "You're signed out. Sign in again in another tab, then retry here.";
@@ -16,5 +19,6 @@ export async function send<T = unknown>(
   const res = await fetch(url, { method, ...(body !== undefined && json) }).catch(() => null);
   if (!res) return { data: null, error: UNREACHABLE };
   const data = await res.json().catch(() => null);
-  return res.ok ? { data: data ?? {}, error: null } : { data: null, error: data?.error ?? fallback };
+  if (res.ok) return { data: data ?? {}, error: null };
+  return { data: null, error: data?.error ?? fallback, field: data?.issues?.[0]?.field };
 }

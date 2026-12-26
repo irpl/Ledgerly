@@ -38,6 +38,9 @@ export function resolvePeriod(raw: string | undefined): PeriodRange {
 export const MIN_BUDGET_START_DAY = 1;
 export const MAX_BUDGET_START_DAY = 31;
 
+/** How many periods ahead a budget can be looked at, and a change to it scheduled. */
+export const MAX_PERIODS_AHEAD = 12;
+
 export type BudgetPeriod = {
   /** Calendar month the period *starts* in, e.g. "2026-07" for 25 Jul – 24 Aug. */
   label: string;

@@ -4,18 +4,32 @@ import { prisma, userTransaction } from "@/lib/prisma";
 import { recomputeBalances, requireAccount } from "@/lib/accounts";
 import { billFieldChanges } from "@/lib/bills";
 import { dateColumnToISO } from "@/lib/bills-shared";
-import { recordBudgetLineDeletion, recordBudgetLineRevision } from "@/lib/budget-history";
+import {
+  carryForward,
+  lineState,
+  recordBudgetLineDeletion,
+  recordBudgetLineRevision,
+  scheduleBudgetLineChange,
+  unscheduleBudgetLineChange,
+} from "@/lib/budget-history";
 import { normalizedMonthly } from "@/lib/budget-shared";
 import { requireCategory } from "@/lib/categories";
-import { found } from "@/lib/errors";
-import { checkLoanLink, nextLoanLinkedFrom, syncLoanPayments } from "@/lib/loan-links";
+import { AppError, found } from "@/lib/errors";
+import {
+  checkLoanLink,
+  checkLoanSplits,
+  nextLoanLinkedFrom,
+  syncLoanPayments,
+} from "@/lib/loan-links";
+import { resolveBudgetPeriod } from "@/lib/period";
 import type { BudgetLineInput, IncomePlanInput } from "@/lib/validation";
 
 export const BUDGET_LINE_INCLUDE = {
   category: true,
   fundingAccount: true,
   loanAccount: true,
-} as const;
+  loanSplits: { include: { account: true }, orderBy: { account: { name: "asc" } } },
+} as const satisfies Prisma.BudgetLineInclude;
 
 type BudgetLineWithRelations = Prisma.BudgetLineGetPayload<{
   include: typeof BUDGET_LINE_INCLUDE;
@@ -40,6 +54,12 @@ export function toBudgetLineDTO(line: BudgetLineWithRelations) {
     loanAccountName: line.loanAccount?.name ?? null,
     /** True when transactions from before the link was made count too. */
     loanCountsPast: line.loanAccountId !== null && line.loanLinkedFrom === null,
+    /** How each payment is shared between accounts. Empty when all of it goes to the loan. */
+    loanSplits: line.loanSplits.map(({ accountId, account, amount }) => ({
+      accountId,
+      accountName: account.name,
+      amount: Number(amount),
+    })),
     /** First due date ("YYYY-MM-DD"); later ones follow the frequency. null = not a bill. */
     dueDate: line.dueDate ? dateColumnToISO(line.dueDate) : null,
     /** Text a payment's vendor or description must contain to tick the bill off. */
@@ -64,49 +84,69 @@ export async function resyncLoanCategories(
 async function checkLine(
   tx: Prisma.TransactionClient,
   userId: string,
-  { categoryId, fundingAccountId }: Partial<BudgetLineInput>,
-  line: { id?: string; categoryId: string; loanAccountId: string | null }
+  { categoryId, fundingAccountId, loanSplits }: Partial<BudgetLineInput>,
+  line: { id?: string; categoryId: string; loanAccountId: string | null; fundingAccountId: string }
 ) {
   if (categoryId) await requireCategory(userId, categoryId, tx);
   if (fundingAccountId) await requireAccount(userId, fundingAccountId, tx);
   await checkLoanLink(userId, line, tx);
+  if (loanSplits?.length) await checkLoanSplits(userId, line, loanSplits, tx);
 }
 
+/** Add a line now, or from a coming period: it is then paused until that begins. */
 export async function createBudgetLine(userId: string, input: BudgetLineInput) {
-  const { countPast, loanAccountId = null, ...data } = input;
+  const { countPast, effectivePeriod, loanSplits = [], loanAccountId = null, ...data } = input;
   return userTransaction(userId, async (tx) => {
-    await checkLine(tx, userId, input, { categoryId: data.categoryId, loanAccountId });
+    await checkLine(tx, userId, input, { ...data, loanAccountId });
     const line = await tx.budgetLine.create({
       data: {
         ...data,
         userId,
+        active: effectivePeriod ? false : data.active,
         normalizedMonthly: normalizedMonthly(Number(data.amount), data.frequency),
         loanAccountId,
         loanLinkedFrom: nextLoanLinkedFrom(null, loanAccountId, countPast),
+        loanSplits: { create: loanSplits },
       },
       include: BUDGET_LINE_INCLUDE,
     });
     await recordBudgetLineRevision(tx, line);
+    if (effectivePeriod) await scheduleBudgetLineChange(tx, line, { active: true }, effectivePeriod);
     if (loanAccountId) await resyncLoanCategories(tx, userId, [line.categoryId]);
     return line;
   });
 }
 
-/** Change the given fields, from the current budget period onward. */
+/**
+ * Change the given fields, from the current budget period onward or from a coming one
+ * (`effectivePeriod`). The returned line is as it is now.
+ */
 export async function updateBudgetLine(
   userId: string,
   id: string,
   input: Partial<BudgetLineInput>
 ) {
-  const { countPast, ...data } = input;
+  const { countPast, effectivePeriod, loanSplits, ...data } = input;
   return userTransaction(userId, async (tx) => {
     const existing = await requireBudgetLine(tx, userId, id);
-    const { categoryId, amount, frequency, loanAccountId = null } = { ...existing, ...data };
-    await checkLine(tx, userId, input, { id, categoryId, loanAccountId });
+    const next = { ...existing, ...data };
+    const { categoryId, amount, frequency, fundingAccountId, loanAccountId = null } = next;
+    await checkLine(tx, userId, input, { id, categoryId, loanAccountId, fundingAccountId });
+    if (effectivePeriod) {
+      const { loanAccountId: loan, dueDate, billMatch, ...changes } = data;
+      if ([loan, dueDate, billMatch, countPast, loanSplits].some((value) => value !== undefined)) {
+        throw new AppError("Loan and bill settings can only be changed from now.");
+      }
+      await scheduleBudgetLineChange(tx, existing, changes, effectivePeriod);
+      return tx.budgetLine.findUniqueOrThrow({ where: { id }, include: BUDGET_LINE_INCLUDE });
+    }
+    // A line moved to another loan loses the old loan's split.
+    const splits = loanSplits ?? (loanAccountId === existing.loanAccountId ? undefined : []);
     const line = await tx.budgetLine.update({
       where: { id },
       data: {
         ...data,
+        loanSplits: splits && { deleteMany: {}, create: splits },
         ...(await billFieldChanges(tx, existing, data)),
         normalizedMonthly: normalizedMonthly(Number(amount), frequency),
         loanLinkedFrom: nextLoanLinkedFrom(existing, loanAccountId, countPast),
@@ -114,6 +154,7 @@ export async function updateBudgetLine(
       include: BUDGET_LINE_INCLUDE,
     });
     await recordBudgetLineRevision(tx, line);
+    await carryForward(tx, id, "", lineState(existing), lineState(line));
     if (existing.loanAccountId || loanAccountId) {
       await resyncLoanCategories(tx, userId, [existing.categoryId, categoryId]);
     }
@@ -128,6 +169,39 @@ export async function deleteBudgetLine(userId: string, id: string) {
     await tx.budgetLine.delete({ where: { id } });
     if (existing.loanAccountId) await resyncLoanCategories(tx, userId, [existing.categoryId]);
     return existing;
+  });
+}
+
+/** Cancel the change to a line that was to start in `period`. */
+export async function cancelScheduledChange(userId: string, id: string, period: string) {
+  await userTransaction(userId, async (tx) =>
+    unscheduleBudgetLineChange(tx, await requireBudgetLine(tx, userId, id), period)
+  );
+}
+
+/**
+ * Make the scheduled changes whose period has begun. Runs on every signed-in request, so
+ * nothing ever reads last period's budget, and only takes the user's lock when one is due.
+ */
+export async function applyScheduledBudgetChanges(userId: string, budgetStartDay: number) {
+  const { label } = resolveBudgetPeriod(budgetStartDay);
+  const where = { userId, scheduled: true, effectivePeriod: { lte: label } };
+  if ((await prisma.budgetLineRevision.count({ where })) === 0) return;
+  await userTransaction(userId, async (tx) => {
+    const due = await tx.budgetLineRevision.findMany({ where, orderBy: { effectivePeriod: "asc" } });
+    for (const change of due) {
+      const line = await requireBudgetLine(tx, userId, change.budgetLineId);
+      const { fundingAccountId, ...state } = lineState(change);
+      await billFieldChanges(tx, line, { frequency: state.frequency });
+      await tx.budgetLine.update({
+        where: { id: line.id },
+        data: { ...state, fundingAccountId: fundingAccountId ?? undefined },
+      });
+      if (line.loanAccountId) {
+        await resyncLoanCategories(tx, userId, [line.categoryId, change.categoryId]);
+      }
+    }
+    await tx.budgetLineRevision.updateMany({ where, data: { scheduled: false } });
   });
 }
 

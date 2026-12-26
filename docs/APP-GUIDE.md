@@ -113,12 +113,13 @@ The full list of fields is in `prisma/schema.prisma`. What each table is for:
 | `Category`, `Vendor` | Categories; vendor names with the category last used |
 | `Transaction` | Money in and out, transfer legs (`transferGroupId`) and loan payments copied from spending (`loanSourceId`) |
 | `BudgetLine` | Planned expenses, optionally paying down a loan or due as a bill |
-| `BudgetLineRevision` | Each line as it was from a given period on, so past months keep their budget |
+| `BudgetLineSplit` | One account's share of every payment on a line that pays down a loan |
+| `BudgetLineRevision` | Each line as it was from a given period on, so past months keep their budget; `scheduled` ones are still to come |
 | `BillMark` | Due dates ticked off by hand |
 | `BudgetPeriodActual` | A snapshot per category and period, plus any manual override of a past budget |
 | `IncomePlan` | Planned monthly income |
 | `RawEmail`, `ParserRule` | Bank-alert emails as received; the rules that read them |
-| `FxRate` | Unused: meant for a combined-currency view that isn't built |
+| `FxRate` | Rates for estimating a bank alert in another currency; nothing fills it in yet, so rows go in by hand |
 
 ### Seed (`prisma/seed.ts`, idempotent)
 
@@ -151,7 +152,7 @@ from the desktop sidebar ("Sign out").
 
 - **Desktop:** all of them in the sidebar.
 - **Mobile:** the first four and Review in the bottom bar; the rest under **More**.
-- Counts show on Dashboard (bills due) and Review (transactions to confirm).
+- Counts show on Dashboard (bills due) and Review (transactions to confirm and unmatched emails).
 - **Add transaction** is a button at the top of the sidebar; on phones it is a floating **+**
   (hidden on the form itself).
 
@@ -159,8 +160,9 @@ from the desktop sidebar ("Sign out").
 A **period selector** (This month / Last month / This year — the only three
 presets) drives the charts and totals. Sections:
 
-0. **Bills** (only if a budget line has a due date): what is overdue, due soon or
-   paid, with **Mark paid** for bills no transaction can tick off.
+0. **Bills** (only if a budget line has a due date): a month calendar with a dot per
+   bill, beside the bills that need paying, or the bills of the day you pick. **Mark
+   paid** ticks off a date no transaction can; its **Undo** is on that day.
 1. **Net worth by currency** — one card per currency (liabilities already
    negative, so they subtract).
 2. **Planned KPIs** (only if you have income or budget lines): **Planned surplus
@@ -286,8 +288,10 @@ Budget vs actual shows one table per currency (a line belongs to its funding
 account's currency) and never adds them together. Spending without a category is
 listed under the table with a link to sort it.
 
-**Budget vs actual:** a period navigator (`?month=YYYY-MM`, can't go past the
-current period; the literal date range is shown underneath when the anchor day
+**Refunds:** money in under an expense category (a refund, a friend paying their share)
+lowers that category's spending everywhere and is not income.
+
+**Budget vs actual:** a period navigator (`?month=YYYY-MM`, up to 12 periods ahead; the literal date range is shown underneath when the anchor day
 isn't 1) with one meter per category — `spent of budgeted`, with an explicit
 "over by {amount}" label (accessible; never color-only). Computing this also
 **persists** a `BudgetPeriodActual` snapshot. A past period keeps the budget it had
@@ -299,6 +303,17 @@ puts the saved figure back. A category set to 0 stays listed as "no budget".
 (spending in the category also counts as a payment on that loan) and **First due
 date** (makes it a bill with reminders). A live "≈ {amount}/mo" preview
 shows the normalized monthly. Rows can be **Paused/Resumed**, edited, or deleted.
+
+**Split loan payments:** a line that pays down a loan can share each payment between
+several accounts, such as the loan and a savings account. Every confirmed payment then
+adds the set amounts, whatever its own size, and charges each loan with a rate one
+month's interest on what it owed before. Without a split the whole payment comes off
+the loan and no interest is charged.
+
+**Scheduled changes:** **Starts** can name one of the next 12 periods, for an edit, a
+pause or a new line. The row shows what is coming, with **Cancel**. An edit made now
+also reaches the changes still to come, except where they set the same field. Loan and
+due-date settings can't be scheduled, and the income plan has no future periods.
 
 Frequency → occurrences/year (used in normalization):
 
@@ -321,11 +336,14 @@ Three sections:
 - **Pending transactions** — email-parsed `pending_review` items, counted on the
   Review nav item. The category last used with the vendor is filled in and can be
   changed right there. A warning shows when another transaction on the account has
-  the same amount within three days. **Confirm**
+  the same amount within three days (adding one by hand asks first, too). An alert in
+  another currency is estimated at the latest `FxRate`, or left unconverted, with a
+  note saying so. **Confirm**
   (flips to confirmed and *now* moves the balance), **Edit first**, or
   **Discard** (marks the email ignored).
 - **Unmatched emails** — RawEmails that no rule matched (`unparsed`) or that
-  failed extraction (`failed`). Actions: **Create rule from this** (opens the
+  failed extraction (`failed`). Actions: **Record it** (or **Add the amount** when the
+  bank left it out: a new transaction filled in from the email), **Create rule from this** (opens the
   rule form prefilled with the sender and this body as the test sample),
   **Re-parse** (after adding/fixing a rule), **Ignore**, **Delete**.
 - **Parser rules** — list, add, edit, delete. Each rule shows sender → account and
@@ -341,6 +359,7 @@ message — all client-side, before you save.
 ### 5.12 Settings (`/settings`)
 - **Profile** — display name and login email. **Password** — changing it logs out
   other devices.
+- **Theme** — Default, Bisexual, Pink or Monokai Studio (all dark), for this device only.
 - **Budget period** — the day of the month a budget period starts on.
 - **Email ingestion** — the user's inbound address, and the mailboxes they forward from.
 - **Claude / MCP access** — create and revoke tokens (`docs/mcp-server.md`).
@@ -410,15 +429,16 @@ All routes are session-authenticated **except** the three inbound-email webhooks
 | GET/POST | `/api/auth/[...nextauth]` | NextAuth login/logout/session |
 | POST | `/api/accounts` | Create (201; type `loan` needs `loanDetails`) |
 | PATCH | `/api/accounts/[id]` | Update (re-derives the balance); `archived: true` archives |
-| POST | `/api/transactions` | Create (201) |
+| POST | `/api/transactions` | Create (201); 409 on a likely duplicate unless `allowDuplicate`; `rawEmailId` records an alert |
 | PATCH, DELETE | `/api/transactions/[id]` | Update (transfer leg → 409) / delete (transfer → deletes both legs) |
 | POST | `/api/transactions/[id]/confirm` | Confirm a `pending_review` txn (then recompute) |
 | POST | `/api/transfers` | Create a two-leg transfer (cross-currency needs `toAmount`) |
 | PUT | `/api/transfers/[groupId]` | Replace both legs |
 | POST | `/api/categories` | Create (409 on dup name+kind) |
 | PATCH, DELETE | `/api/categories/[id]` | Update / delete (409 if a budget line uses it, now or in a past month) |
-| POST | `/api/budget-lines` | Create (stores `normalizedMonthly`) |
-| PATCH, DELETE | `/api/budget-lines/[id]` | Update (recomputes normalized) / delete |
+| POST | `/api/budget-lines` | Create, now or from `effectivePeriod` (stores `normalizedMonthly`) |
+| PATCH, DELETE | `/api/budget-lines/[id]` | Update, now or from `effectivePeriod` (recomputes normalized) / delete |
+| DELETE | `/api/budget-lines/[id]/scheduled` | Cancel the change that starts in `period` |
 | POST, DELETE | `/api/budget-lines/[id]/paid` | Tick a bill's due date off by hand / undo |
 | POST | `/api/income-plan` | Create |
 | PATCH, DELETE | `/api/income-plan/[id]` | Update / delete |
@@ -429,6 +449,7 @@ All routes are session-authenticated **except** the three inbound-email webhooks
 | POST | `/api/raw-emails/[id]/reparse` | Re-run rules on a stored email (409 if already parsed) |
 | GET | `/api/export?entity=…` | CSV download for 10 entities |
 | PATCH | `/api/me` | Display name, email, budget start day |
+| PUT | `/api/me/theme` | This device's colour theme (a cookie) |
 | POST | `/api/me/password` | Change password (logs out other devices) |
 | DELETE | `/api/me/sessions` | Log out every other device |
 | POST, DELETE | `/api/me/forward-addresses`, `…/[id]` | Addresses the user forwards alerts from |
@@ -495,7 +516,7 @@ the secret via `?key=` because they can't send custom headers.
 
 - **Tailwind v4, CSS-first** (`src/app/globals.css`): `@import "tailwindcss"`,
   tokens in `@theme inline`, no `tailwind.config.js`. Dark-only (the `<html>`
-  carries a hardcoded `dark` class).
+  carries a hardcoded `dark` class); each theme is a `[data-theme]` block of variables.
 - **Palette:** background `#0F172A`, surface `#101A34`, primary (trust blue)
   `#1E40AF`, accent (profit green) `#059669`, destructive `#DC2626`, positive
   `#34D399`, negative `#F87171`, muted text `#8BA0BF`.

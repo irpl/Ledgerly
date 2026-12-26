@@ -7,13 +7,13 @@ import { localDate } from "@/lib/dates";
 import { monthLabel } from "@/lib/period";
 import { budgetsForPeriods } from "@/lib/budget-history";
 import { REPORTING_CURRENCY } from "@/lib/reporting-currency";
+import { transactionWhere } from "@/lib/transaction-search";
 
 /** Confirmed, non-transfer transactions in the range, grouped by account currency. */
 async function flowsByCurrency(
   userId: string,
   occurredAt: Prisma.DateTimeFilter,
-  accountId?: string,
-  amount?: Prisma.BigIntFilter
+  accountId?: string
 ) {
   const rows = await prisma.transaction.findMany({
     where: {
@@ -22,13 +22,12 @@ async function flowsByCurrency(
       status: "confirmed",
       transferGroupId: null,
       occurredAt,
-      amount,
     },
     select: {
       amount: true,
       occurredAt: true,
       categoryId: true,
-      category: { select: { name: true } },
+      category: { select: { name: true, kind: true } },
       account: { select: { currency: true } },
     },
   });
@@ -39,11 +38,16 @@ async function flowsByCurrency(
 /** Positive minor units. */
 export type IncomeExpenseTotals = { income: number; expense: number };
 
-function totalsOf(flows: { amount: number }[]): IncomeExpenseTotals {
+type Flow = { amount: number; category: { kind: string } | null };
+
+/** A refund, or a friend paying their share, lowers its expense category. */
+const isSpending = (flow: Flow) => flow.amount < 0 || flow.category?.kind === "expense";
+
+function totalsOf(flows: Flow[]): IncomeExpenseTotals {
   const totals = { income: 0, expense: 0 };
-  for (const { amount } of flows) {
-    if (amount >= 0) totals.income += amount;
-    else totals.expense -= amount;
+  for (const flow of flows) {
+    if (isSpending(flow)) totals.expense -= flow.amount;
+    else totals.income += flow.amount;
   }
   return totals;
 }
@@ -78,26 +82,31 @@ export async function monthlyIncomeExpense(
 export type CategorySpend = {
   categoryId: string | null;
   name: string;
+  /** null when uncategorised. */
+  kind: string | null;
   spent: number; // minor units, positive
 };
 
-/** Expense totals per category in [start, end), biggest first. */
+/** Spending per category in [start, end), less money back, biggest first. */
 export async function categorySpend(
   userId: string,
   start: Date,
   end: Date,
   accountId?: string
 ): Promise<Map<string, CategorySpend[]>> {
-  const range = { gte: start, lt: end };
-  return mapValues(await flowsByCurrency(userId, range, accountId, { lt: 0 }), (flows) =>
-    [...Map.groupBy(flows, (flow) => flow.categoryId)]
+  const flows = await flowsByCurrency(userId, { gte: start, lt: end }, accountId);
+  const spending = mapValues(flows, (own) =>
+    [...Map.groupBy(own.filter(isSpending), (flow) => flow.categoryId)]
       .map(([categoryId, group]) => ({
         categoryId,
         name: group[0].category?.name ?? "Uncategorized",
+        kind: group[0].category?.kind ?? null,
         spent: totalsOf(group).expense,
       }))
+      .filter((category) => category.spent > 0)
       .sort((a, b) => b.spent - a.spent)
   );
+  return new Map([...spending].filter(([, categories]) => categories.length > 0));
 }
 
 export type BalancePoint = { date: string; balance: number };
@@ -146,9 +155,10 @@ export type BudgetActualRow = {
 /**
  * Budget vs actual by category for one period (§ Table 3-1), in one currency:
  * - budgeted = see budgetsForPeriods.
- * - spent = Σ confirmed non-transfer expenses in [start, end) on accounts in `currency`.
+ * - spent = Σ confirmed non-transfer expenses in [start, end) on accounts in `currency`,
+ *   less money back in the same category, never below zero.
  * The BudgetPeriodActual snapshot exists only in the reporting currency; other
- * currencies are worked out and returned without being stored.
+ * currencies, and periods still to come, are worked out without being stored.
  */
 export async function budgetVsActual(
   userId: string,
@@ -162,18 +172,23 @@ export async function budgetVsActual(
     prisma.transaction.groupBy({
       by: ["categoryId"],
       where: {
-        account: { userId, currency },
-        status: "confirmed",
-        transferGroupId: null,
-        amount: { lt: 0 },
-        occurredAt: { gte: start, lt: end },
+        ...transactionWhere(userId, {
+          currency,
+          spending: true,
+          status: "confirmed",
+          excludeTransfers: true,
+          from: start,
+          to: end,
+        }),
         categoryId: { not: null },
       },
       _sum: { amount: true },
     }),
   ]);
-  const spent = new Map(spending.map((row) => [row.categoryId, -Number(row._sum.amount)]));
-  const ids = [...budgeted.keys(), ...spending.map((row) => row.categoryId!)];
+  const spent = new Map(
+    spending.map((row) => [row.categoryId!, Math.max(0, -Number(row._sum.amount))])
+  );
+  const ids = [...budgeted.keys(), ...spent.keys()];
   const categories = await prisma.category.findMany({
     where: { userId, id: { in: ids } },
     select: { id: true, name: true },
@@ -187,7 +202,7 @@ export async function budgetVsActual(
       overridden: overridden.has(id),
     }))
     .sort((a, b) => b.budgeted - a.budgeted || b.spent - a.spent || a.name.localeCompare(b.name));
-  if (currency !== REPORTING_CURRENCY) return rows;
+  if (currency !== REPORTING_CURRENCY || start > new Date()) return rows;
 
   // Materialize the period's snapshot (mirrors the sheet's Table 3-1 history).
   // A category with nothing budgeted or spent any more loses its row, unless the row

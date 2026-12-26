@@ -85,7 +85,8 @@ SQL offline with `prisma migrate diff` into `prisma/migrations/`.
 - Custom date range for the dashboard period selector (presets only today:
   this month / last month / this year).
 - Receipt uploads; scheduled email/report digests; CSV import.
-- A refund counts as income, not as less spending in its category.
+- `FxRate` has no screen or daily fetch, so alerts in another currency are only converted
+  if a rate was added by hand.
 - Income plan + surplus/deficit assume the reporting currency (JMD); budget
   lines funded from non-JMD accounts show as separate expense cards but don't
   fold into the surplus figure.

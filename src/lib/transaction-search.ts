@@ -11,6 +11,8 @@ export type TransactionFilters = {
   /** A category id, or null for transactions without one. */
   categoryId?: string | null;
   direction?: "out" | "in";
+  /** Money out, and money back in an expense category (a refund), which lowers spending. */
+  spending?: boolean;
   status?: "confirmed" | "pending_review";
   source?: "manual" | "email";
   from?: Date;
@@ -36,6 +38,7 @@ export function transactionWhere(
     occurredAt: f.from || f.to ? { gte: f.from, lt: f.to } : undefined,
     // A transfer has nothing to categorise, so "no category" never means one.
     ...(f.excludeTransfers || f.categoryId === null ? { transferGroupId: null } : {}),
+    AND: f.spending ? { OR: [{ amount: { lt: 0 } }, { category: { kind: "expense" } }] } : undefined,
     ...(contains
       ? { OR: [{ description: contains }, { notes: contains }, { vendor: { name: contains } }] }
       : {}),

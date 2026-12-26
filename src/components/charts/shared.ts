@@ -20,7 +20,7 @@ export const tooltip = (currency: string) => ({
     background: TOOLTIP_BG,
     border: `1px solid ${GRID_COLOR}`,
     borderRadius: 8,
-    color: "#f1f5f9",
+    color: "var(--foreground)",
     fontSize: 12,
   },
   formatter: (value: unknown) =>

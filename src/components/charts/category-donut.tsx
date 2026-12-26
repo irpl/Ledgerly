@@ -26,7 +26,7 @@ export function CategoryDonut({
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((d, i) => ({
       name: d.name,
-      href: `/transactions?${linkQuery}&category=${d.categoryId ?? "none"}`,
+      href: `/transactions?${linkQuery}&category=${d.categoryId ?? "none"}${d.kind === "expense" ? "" : "&direction=out"}`,
       spent: d.spent,
       color: CATEGORICAL_SLOTS[i],
     }));

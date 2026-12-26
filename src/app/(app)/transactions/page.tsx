@@ -180,7 +180,7 @@ export default async function TransactionsPage(props: {
                   <>
                     {t.transferGroupId && (
                       <Badge className="bg-primary/20 text-secondary">
-                        {t.loanSourceId ? "Loan payment" : "Transfer"}
+                        {!t.loanSourceId ? "Transfer" : t.amount < 0 ? "Loan interest" : "Loan payment"}
                       </Badge>
                     )}
                     {t.status === "pending_review" && (

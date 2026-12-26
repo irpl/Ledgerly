@@ -3,12 +3,12 @@ import { formatBudgetPeriod, shiftBudgetPeriod } from "@/lib/period";
 
 const STEP = "btn-ghost px-2.5! py-1!";
 
-/** Step between budget periods, up to the current one. */
+/** Step between budget periods, up to the last one that can be planned. */
 export function PeriodNav({
   period,
   href,
 }: {
-  period: { label: string; start: Date; end: Date; startDay: number; current: string };
+  period: { label: string; start: Date; end: Date; startDay: number; last: string };
   href: (label: string) => string;
 }) {
   const next = { className: STEP, "aria-label": "Next period", children: "›" };
@@ -27,7 +27,7 @@ export function PeriodNav({
           <span className="text-xs text-muted block">{formatBudgetPeriod(period)}</span>
         )}
       </span>
-      {period.label < period.current ? (
+      {period.label < period.last ? (
         <Link href={href(shiftBudgetPeriod(period.label, 1))} {...next} />
       ) : (
         <button type="button" disabled {...next} className={`${STEP} disabled:opacity-40`} />

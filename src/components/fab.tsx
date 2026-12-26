@@ -13,7 +13,7 @@ export function AddTransactionFab() {
     <Link
       href="/transactions/new"
       aria-label="Add transaction"
-      className="md:hidden fixed bottom-20 right-4 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-button text-white shadow-lg shadow-black/40 cursor-pointer transition-colors duration-200 hover:bg-button-hover focus-ring"
+      className="md:hidden fixed bottom-20 right-4 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-button text-button-text shadow-lg shadow-black/40 cursor-pointer transition-colors duration-200 hover:bg-button-hover focus-ring"
     >
       <Plus size={26} strokeWidth={2.5} aria-hidden />
     </Link>

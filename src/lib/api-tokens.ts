@@ -52,11 +52,18 @@ export async function authenticateToken(raw: string) {
 
   const record = await prisma.apiToken.findUnique({
     where: { tokenHash: hashToken(token) },
-    select: { id: true, userId: true, scope: true, expiresAt: true },
+    select: {
+      id: true,
+      userId: true,
+      scope: true,
+      expiresAt: true,
+      user: { select: { budgetStartDay: true } },
+    },
   });
   if (!record || (record.expiresAt && record.expiresAt <= new Date())) return null;
 
-  return { tokenId: record.id, userId: record.userId, scope: record.scope };
+  const { id: tokenId, userId, scope, user } = record;
+  return { tokenId, userId, scope, ...user };
 }
 
 /**

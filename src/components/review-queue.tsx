@@ -17,7 +17,7 @@ import type { AccountDTO } from "@/lib/account-shared";
 import { send, type SendResult } from "@/lib/send";
 import type { PossibleDuplicate, TransactionDTO } from "@/lib/transaction-shared";
 import { AddSection } from "@/components/add-section";
-import { FormError, nameOptions, options } from "@/components/fields";
+import { CategoryOptions, FormError } from "@/components/fields";
 import { DIRECTIONS, ParserRuleForm, type EditableRule } from "@/components/parser-rule-form";
 import { Button, RowActions, Section, TransactionRow, transactionName } from "@/components/ui";
 import { closeForm, useSend } from "@/components/use-form";
@@ -37,6 +37,8 @@ type UnmatchedEmail = {
   fromAddress: string;
   subject: string;
   body: string;
+  /** Some banks leave the amount out of the alert. */
+  missingAmount: boolean;
   receivedAt: string;
   parseStatus: string;
   parseError: string | null;
@@ -47,8 +49,6 @@ type RuleItem = EditableRule & { accountName: string; parsedEmails: number };
 function PendingRow({ item, categories }: { item: PendingItem; categories: CategoryOption[] }) {
   const { busy, error, run, confirmDelete } = useSend();
   const [categoryId, setCategoryId] = useState(item.categoryId ?? "");
-  const wrongKind = item.amount < 0 ? "income" : "expense";
-  const choices = categories.filter((c) => c.kind !== wrongKind || c.id === categoryId);
   const { email, duplicate } = item;
   const url = `/api/transactions/${item.id}`;
 
@@ -62,6 +62,7 @@ function PendingRow({ item, categories }: { item: PendingItem; categories: Categ
         <div className="text-xs text-muted truncate">
           {item.accountName} · {item.date}
         </div>
+        {item.notes && <p className="mt-0.5 text-xs wrap-anywhere">{item.notes}</p>}
         {email && (
           <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
             <Mail size={12} className="shrink-0" aria-hidden />
@@ -93,7 +94,7 @@ function PendingRow({ item, categories }: { item: PendingItem; categories: Categ
           className="input w-full sm:w-48 px-2! py-1.5! text-xs"
         >
           <option value="">No category</option>
-          {options(nameOptions(choices))}
+          <CategoryOptions categories={categories} moneyIn={item.amount > 0} chosen={categoryId} />
         </select>
         <Button icon={Check} size={14} onClick={confirm} disabled={busy} className="btn-primary btn-sm">
           Confirm
@@ -141,6 +142,11 @@ function EmailRow({ email, accounts }: { email: UnmatchedEmail; accounts: Accoun
         {email.parseError && (
           <div className="text-xs text-negative mt-0.5 break-words">{email.parseError}</div>
         )}
+        {email.missingAmount && (
+          <div className="text-xs mt-0.5">
+            The bank left the amount out. Add it, or ignore this if it&apos;s already recorded.
+          </div>
+        )}
       </div>
       <details className="text-xs">
         <summary className="cursor-pointer text-muted hover:text-foreground transition-colors">
@@ -151,6 +157,9 @@ function EmailRow({ email, accounts }: { email: UnmatchedEmail; accounts: Accoun
         </pre>
       </details>
       <div className="flex flex-wrap gap-2">
+        <Link href={`/transactions/new?email=${email.id}`} className="btn-primary btn-sm">
+          {email.missingAmount ? "Add the amount" : "Record it"}
+        </Link>
         <Button
           icon={Plus}
           size={14}

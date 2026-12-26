@@ -79,12 +79,13 @@ const DUPLICATE_WINDOW_MS = 3 * 86_400_000;
  */
 export async function possibleDuplicates(
   userId: string,
-  pending: { id: string; accountId: string; amount: bigint; occurredAt: Date }[]
+  pending: { id: string; accountId: string; amount: bigint; occurredAt: Date }[],
+  db: Prisma.TransactionClient = prisma
 ): Promise<Map<string, PossibleDuplicate>> {
   const found = new Map<string, PossibleDuplicate>();
   if (pending.length === 0) return found;
   const near = (t: { occurredAt: Date }, ms: number) => new Date(t.occurredAt.getTime() + ms);
-  const candidates = await prisma.transaction.findMany({
+  const candidates = await db.transaction.findMany({
     where: {
       account: { userId },
       OR: pending.map((t) => ({

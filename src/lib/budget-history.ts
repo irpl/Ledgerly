@@ -1,9 +1,10 @@
 // Server-only budget history: effective-period revisions and past-period overrides.
-import type { BudgetLine, Prisma, PrismaClient } from "@/generated/prisma/client";
+import type { BudgetLine, BudgetLineRevision, Prisma, PrismaClient } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { normalizedMonthly } from "@/lib/budget-shared";
 import { AppError } from "@/lib/errors";
 import { REPORTING_CURRENCY } from "@/lib/reporting-currency";
-import { resolveBudgetPeriod } from "@/lib/period";
+import { MAX_PERIODS_AHEAD, resolveBudgetPeriod, shiftBudgetPeriod } from "@/lib/period";
 import {
   resolveEffectiveBudgetLines,
   type EffectiveBudgetLine,
@@ -20,6 +21,19 @@ async function currentBudgetPeriodLabel(db: DbClient, userId: string, ref?: Date
   return resolveBudgetPeriod(user.budgetStartDay, ref).label;
 }
 
+/** The part of a budget line that a revision keeps. */
+export const lineState = (line: BudgetLine | BudgetLineRevision) => ({
+  name: line.name,
+  categoryId: line.categoryId,
+  amount: line.amount,
+  frequency: line.frequency,
+  paymentMethod: line.paymentMethod,
+  fundingAccountId: line.fundingAccountId,
+  normalizedMonthly: line.normalizedMonthly,
+  active: line.active,
+});
+type LineState = ReturnType<typeof lineState>;
+
 /**
  * Record a budget line's current state starting at `effectivePeriod` (defaults
  * to the user's current budget period). Earlier periods are left untouched.
@@ -31,19 +45,10 @@ export async function recordBudgetLineRevision(
 ): Promise<void> {
   const period = effectivePeriod ?? (await currentBudgetPeriodLabel(db, line.userId));
   const key = { budgetLineId: line.id, effectivePeriod: period };
-  const state = {
-    name: line.name,
-    categoryId: line.categoryId,
-    amount: line.amount,
-    frequency: line.frequency,
-    paymentMethod: line.paymentMethod,
-    fundingAccountId: line.fundingAccountId,
-    normalizedMonthly: line.normalizedMonthly,
-    active: line.active,
-  };
+  const state = { ...lineState(line), scheduled: false };
   // A row dated later (the period anchor was moved) would undo this change next month.
   await db.budgetLineRevision.deleteMany({
-    where: { budgetLineId: line.id, effectivePeriod: { gt: period } },
+    where: { budgetLineId: line.id, effectivePeriod: { gt: period }, scheduled: false },
   });
   await db.budgetLineRevision.upsert({
     where: { budgetLineId_effectivePeriod: key },
@@ -80,6 +85,84 @@ export async function recordBudgetLineDeletion(
   }
 }
 
+/** What a line will be in a coming period, as scheduled so far. */
+async function stateIn(tx: Prisma.TransactionClient, line: BudgetLine, period: string) {
+  const change = await tx.budgetLineRevision.findFirst({
+    where: { budgetLineId: line.id, scheduled: true, effectivePeriod: { lte: period } },
+    orderBy: { effectivePeriod: "desc" },
+  });
+  return lineState(change ?? line);
+}
+
+/**
+ * Pass a change to a line on to the changes scheduled after `period`, field by field,
+ * up to the first one that sets that field itself. Each of those holds the whole line,
+ * so it would otherwise undo this change when its period begins.
+ */
+export async function carryForward(
+  tx: Prisma.TransactionClient,
+  budgetLineId: string,
+  period: string,
+  before: LineState,
+  after: LineState
+): Promise<void> {
+  const rows = await tx.budgetLineRevision.findMany({
+    where: { budgetLineId, scheduled: true, effectivePeriod: { gt: period } },
+    orderBy: { effectivePeriod: "asc" },
+  });
+  for (const key of Object.keys(after) as (keyof LineState)[]) {
+    for (const row of rows) {
+      if (row[key] !== before[key]) break;
+      Object.assign(row, { [key]: after[key] });
+    }
+  }
+  for (const row of rows) {
+    const monthly = BigInt(normalizedMonthly(Number(row.amount), row.frequency));
+    await tx.budgetLineRevision.update({
+      where: { id: row.id },
+      data: { ...lineState(row), normalizedMonthly: monthly },
+    });
+  }
+}
+
+/** Save a change that starts in a coming period. Until then the line stays as it is. */
+export async function scheduleBudgetLineChange(
+  tx: Prisma.TransactionClient,
+  line: BudgetLine,
+  changes: Partial<LineState>,
+  period: string
+): Promise<void> {
+  const current = await currentBudgetPeriodLabel(tx, line.userId);
+  if (period <= current || period > shiftBudgetPeriod(current, MAX_PERIODS_AHEAD)) {
+    throw new AppError(`Pick one of the next ${MAX_PERIODS_AHEAD} budget periods.`);
+  }
+  const before = await stateIn(tx, line, period);
+  const after = { ...before, ...changes };
+  after.normalizedMonthly = BigInt(normalizedMonthly(Number(after.amount), after.frequency));
+  const key = { budgetLineId: line.id, effectivePeriod: period };
+  const data = { ...after, scheduled: true };
+  await tx.budgetLineRevision.upsert({
+    where: { budgetLineId_effectivePeriod: key },
+    update: data,
+    create: { ...key, ...data, userId: line.userId },
+  });
+  await carryForward(tx, line.id, period, before, after);
+}
+
+/** Drop the change scheduled for `period`; later ones stay. */
+export async function unscheduleBudgetLineChange(
+  tx: Prisma.TransactionClient,
+  line: BudgetLine,
+  period: string
+): Promise<void> {
+  const before = await stateIn(tx, line, period);
+  const { count } = await tx.budgetLineRevision.deleteMany({
+    where: { budgetLineId: line.id, effectivePeriod: period, scheduled: true },
+  });
+  if (count === 0) throw new AppError("That change was cancelled or has already started.", 409);
+  await carryForward(tx, line.id, period, before, await stateIn(tx, line, period));
+}
+
 export type PeriodBudget = {
   /** The active lines funded in the asked-for currency. */
   lines: EffectiveBudgetLine[];
@@ -93,6 +176,7 @@ export type PeriodBudget = {
  * What was budgeted in each of these periods, in one currency: the lines as they
  * are now for the current period, the lines active at the time (from
  * BudgetLineRevision) for a past one, with manual past-period overrides on top.
+ * A coming period has the lines as they are now with the scheduled changes made.
  * Overrides exist only in the reporting currency. Every budget figure in the app
  * comes from here.
  */
@@ -129,7 +213,8 @@ export async function budgetsForPeriods(
   return periodLabels.map((label) => {
     // Not from the history: moving the period's start day can make an earlier label
     // the current one, and the latest changes are then recorded under a later label.
-    const known = label < thisPeriod ? history : [];
+    const known =
+      label < thisPeriod ? history : history.filter((r) => r.scheduled && r.effectivePeriod <= label);
     const lines = resolveEffectiveBudgetLines(known, current, label).filter(
       (line) => line.fundingAccountCurrency === currency
     );

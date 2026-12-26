@@ -118,6 +118,7 @@ describe("a user's data", () => {
         "/api/transfers/[groupId]": transfer.body.transfer.transferGroupId,
         "/api/budget-lines/[id]": line.body.budgetLine.id,
         "/api/budget-lines/[id]/paid": line.body.budgetLine.id,
+        "/api/budget-lines/[id]/scheduled": line.body.budgetLine.id,
         "/api/income-plan/[id]": income.body.incomePlan.id,
         "/api/parser-rules/[id]": rule.body.rule.id,
         "/api/me/forward-addresses/[id]": address.body.forwardAddress.id,
@@ -170,6 +171,7 @@ describe("a user's data", () => {
         fromAccountId: accountId, toAccountId: mine.body.account.id, amount: 1, occurredAt,
       },
       "/api/budget-lines/[id]/paid": { dueDate: "2026-07-20" },
+      "/api/budget-lines/[id]/scheduled": { period: "2026-09" },
       "/api/raw-emails/[id]": { parseStatus: "ignored" },
     };
     for (const [path, id] of Object.entries(ids)) {

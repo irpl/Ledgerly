@@ -29,7 +29,7 @@ database, and leaves existing users alone), then starts Next.js on port 3000.
 | `ADMIN_PASSWORD_RESET` | normally unset. Locked out? Set it to `1`, deploy, sign in with `ADMIN_PASSWORD`, then remove it |
 | `AUTH_TRUST_HOST` | `true` (Auth.js behind Coolify's proxy) |
 
-**Upgrading to 0.16.0:** its migration puts every stored email in lower case. Until the new
+**Upgrading to 0.21.0:** a migration puts every stored email in lower case. Until the new
 container takes over, the old one matches emails exactly, so sign in with the email in lower
 case. If `ADMIN_EMAIL` has capitals, change it first: an old container that restarts after the
 migration would create a second admin.

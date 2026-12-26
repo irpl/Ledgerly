@@ -12,9 +12,9 @@ import {
   AMOUNT,
   Field,
   SaveForm,
+  CategoryOptions,
   SelectField,
   accountOptions,
-  nameOptions,
   positiveAmount,
 } from "@/components/fields";
 import { DateTimeFields, NoteFields, entryBody, entryValues } from "@/components/entry-fields";
@@ -34,13 +34,14 @@ const DIRECTIONS = [
     icon: ArrowDownLeft,
     chosen: "border-accent/60 bg-accent/15 text-positive",
   },
-];
+] as const;
 
 export function TransactionForm({
   accounts,
   categories,
   vendors,
   transaction,
+  alert,
   returnTo = "/transactions",
 }: {
   accounts: AccountDTO[];
@@ -48,6 +49,15 @@ export function TransactionForm({
   /** Vendors used before, to suggest. */
   vendors: VendorSuggestion[];
   transaction?: TransactionDTO;
+  /** A bank alert that this new transaction records, and what it says. */
+  alert?: {
+    id: string;
+    occurredAt: string;
+    description: string;
+    notes: null;
+    accountId?: string;
+    direction: "in" | "out";
+  };
   /** Page to go to after saving. */
   returnTo?: string;
 }) {
@@ -57,26 +67,24 @@ export function TransactionForm({
   const form = useForm(
     "txn",
     {
-      direction: transaction && transaction.amount >= 0 ? "in" : "out",
-      account: transaction?.accountId ?? accounts[0]?.id ?? "",
+      direction: transaction ? (transaction.amount >= 0 ? "in" : "out") : (alert?.direction ?? "out"),
+      account: transaction?.accountId ?? alert?.accountId ?? accounts[0]?.id ?? "",
       amount: transaction ? String(Math.abs(minorToMajor(transaction.amount))) : "",
       category: transaction?.categoryId ?? "",
       vendor: transaction?.vendorName ?? "",
-      ...entryValues(transaction),
+      ...entryValues(transaction ?? alert),
     },
     { to: isPending ? "/review" : returnTo }
   );
   const { values, set, bind, fail, attempt } = form;
   const { direction, account, category } = values;
 
-  // The chosen category always stays in the list, so what gets saved is what is shown.
   const wrongKind = direction === "out" ? "income" : "expense";
-  const visibleCategories = categories.filter((c) => c.id === category || c.kind !== wrongKind);
 
   function nameVendor(name: string) {
     // The category last used with a vendor fills in only if none is chosen yet.
     const remembered = vendors.find((v) => v.name === name)?.defaultCategoryId;
-    const fits = visibleCategories.some((c) => c.id === remembered);
+    const fits = categories.some((c) => c.id === remembered && c.kind !== wrongKind);
     set({ vendor: name, category: category || (fits && remembered) || "" });
   }
 
@@ -85,7 +93,8 @@ export function TransactionForm({
     if (!amount) return fail("Amount must be a positive number.");
     if (!account) return fail("Pick an account.");
     const { submitter } = e.nativeEvent as SubmitEvent;
-    const confirmAfterSave = isPending && (submitter as HTMLButtonElement | null)?.value === "confirm";
+    const button = (submitter as HTMLButtonElement | null)?.value;
+    const confirmAfterSave = isPending && button === "confirm";
     const url = transaction ? `/api/transactions/${transaction.id}` : "/api/transactions";
     const body = {
       accountId: account,
@@ -94,6 +103,7 @@ export function TransactionForm({
       categoryId: category || null,
       vendorName: values.vendor || null,
       ...entryBody(values),
+      ...(!transaction && { rawEmailId: alert?.id, allowDuplicate: button === "duplicate" }),
     };
     return attempt(async () => {
       const saved = await send(url, transaction ? "PATCH" : "POST", body, "Something went wrong.");
@@ -113,11 +123,18 @@ export function TransactionForm({
       value={isPending ? "confirm" : undefined}
       onCancel={() => router.back()}
       middle={
-        isPending && (
-          <button type="submit" value="save" disabled={form.busy} className="btn-ghost px-5">
-            Save, keep in review
-          </button>
-        )
+        <>
+          {isPending && (
+            <button type="submit" value="save" disabled={form.busy} className="btn-ghost px-5">
+              Save, keep in review
+            </button>
+          )}
+          {form.errorField === "allowDuplicate" && (
+            <button type="submit" value="duplicate" disabled={form.busy} className="btn-ghost px-5">
+              Add it anyway
+            </button>
+          )}
+        </>
       }
       button="px-5"
       className="space-y-4 max-w-lg"
@@ -168,8 +185,9 @@ export function TransactionForm({
             </datalist>
           }
         />
-        <SelectField label="Category" list={nameOptions(visibleCategories)} {...bind("category")}>
+        <SelectField label="Category" {...bind("category")}>
           <option value="">— none —</option>
+          <CategoryOptions categories={categories} moneyIn={direction === "in"} chosen={category} />
         </SelectField>
       </div>
 

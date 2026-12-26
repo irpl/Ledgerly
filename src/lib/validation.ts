@@ -11,6 +11,7 @@ import { CATEGORY_KINDS } from "@/lib/category-shared";
 import { localDayStart } from "@/lib/dates";
 import { majorToMinor } from "@/lib/money";
 import { MAX_BUDGET_START_DAY, MIN_BUDGET_START_DAY } from "@/lib/period";
+import { THEME_IDS } from "@/lib/themes";
 
 // zod loads its English messages itself, but the production build drops that
 // line and every message would read "Invalid input".
@@ -136,7 +137,14 @@ export const transactionInput = z.object({
   description: text(500),
   notes: text(2000),
 });
-export type TransactionInput = z.output<typeof transactionInput>;
+
+/** What the web form adds: the bank alert this records, and a check for duplicates. */
+export const newTransactionInput = transactionInput.extend({
+  rawEmailId: id.optional(),
+  allowDuplicate: z.boolean().default(false),
+});
+export type TransactionInput = z.output<typeof transactionInput> &
+  Partial<Pick<z.output<typeof newTransactionInput>, "rawEmailId" | "allowDuplicate">>;
 
 export const transferInput = z
   .object({
@@ -158,6 +166,8 @@ export type TransferInput = z.output<typeof transferInput>;
 
 // ---------- Budget ----------
 
+const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "period must be YYYY-MM");
+
 export const budgetLineInput = z.object({
   name: label(200),
   categoryId: id,
@@ -176,6 +186,11 @@ export const budgetLineInput = z.object({
     .boolean()
     .optional()
     .describe("With loanAccountId: also count transactions recorded before the link was made."),
+  loanSplits: z
+    .array(z.object({ accountId: id, amount: positiveMoney }))
+    .max(10)
+    .optional()
+    .describe("With loanAccountId: how each payment is shared between accounts; [] sends it all to the loan."),
   dueDate: isoDate
     .refine((s) => s >= MIN_DUE_DATE && s <= MAX_DUE_DATE, "Pick a date between 2000 and 2099")
     .transform(isoToDateColumn)
@@ -188,10 +203,12 @@ export const budgetLineInput = z.object({
     "With dueDate: text a confirmed payment's vendor name or description must contain (case-insensitive) " +
       'to tick the bill off, e.g. "JPS". null or blank: bills are only ticked off by hand.'
   ),
+  effectivePeriod: period.optional().describe("Start in this coming budget period instead of now."),
 });
 export type BudgetLineInput = z.output<typeof budgetLineInput>;
 
 export const billPaidInput = z.object({ dueDate: isoDate });
+export const scheduledChangeInput = z.object({ period });
 
 export const incomePlanInput = z.object({
   label: label(200).describe('e.g. "Salary" or "Rental income".'),
@@ -200,7 +217,7 @@ export const incomePlanInput = z.object({
 export type IncomePlanInput = z.output<typeof incomePlanInput>;
 
 export const periodBudgetOverrideInput = z.object({
-  period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "period must be YYYY-MM"),
+  period,
   categoryId: id,
   /** null goes back to what the budget lines said at the time. */
   budgeted: nonnegativeMoney.nullable(),
@@ -282,6 +299,8 @@ export const profileInput = z.object({
   // Anchor day for the budget period; 1 = calendar months.
   budgetStartDay: z.number().int().min(MIN_BUDGET_START_DAY).max(MAX_BUDGET_START_DAY).optional(),
 });
+
+export const themeInput = z.object({ theme: z.enum(THEME_IDS) });
 
 export const forwardAddressInput = z.object({ address: email });
 

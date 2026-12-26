@@ -48,7 +48,7 @@ describe("API tokens against the database", () => {
     const { token, id } = await createApiToken(user.id, { name: "laptop", scope: "read" });
 
     const authenticated = await authenticateToken(token);
-    expect(authenticated).toEqual({ tokenId: id, userId: user.id, scope: "read" });
+    expect(authenticated).toEqual({ tokenId: id, userId: user.id, scope: "read", budgetStartDay: 1 });
     // Stored hashed: the secret itself is nowhere in the row.
     const stored = await prisma.apiToken.findUniqueOrThrow({ where: { id } });
     expect(stored.tokenHash).not.toContain(token);

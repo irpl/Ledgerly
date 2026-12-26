@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * The transactions behind one row of Budget vs actual. The filter mirrors
- * budgetVsActual (confirmed, not a transfer, money out, inside the period) so
+ * budgetVsActual (confirmed, not a transfer, spending or money back, inside the period) so
  * the list adds up to the "spent" figure on /budget.
  */
 export default async function BudgetCategoryPage(props: {
@@ -41,7 +41,7 @@ export default async function BudgetCategoryPage(props: {
         currency,
         categoryId,
         status: "confirmed",
-        direction: "out",
+        spending: true,
         excludeTransfers: true,
         from: period.start,
         to: period.end,
@@ -52,7 +52,7 @@ export default async function BudgetCategoryPage(props: {
     getCategoryBudgetForPeriod(userId, period.label, categoryId, currency),
   ]);
   const transactions = rows.map(toTransactionDTO);
-  const spent = transactions.reduce((sum, t) => sum - t.amount, 0);
+  const spent = Math.max(0, transactions.reduce((sum, t) => sum - t.amount, 0));
   // Set to 0 by hand is a budget of 0, not a missing one.
   const hasBudget = budgeted > 0 || overridden;
   const money = (minor: number) =>

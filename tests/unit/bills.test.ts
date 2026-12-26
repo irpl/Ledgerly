@@ -1,11 +1,13 @@
 import { describe, it, expect } from "vitest";
 import {
   billSchedule,
+  billsInMonth,
   dayFromISO as d,
   isoFromDay,
   matchesBill,
   nextScheduled,
   occurrence,
+  type BillDTO,
 } from "@/lib/bills-shared";
 
 const iso = (days: number[]) => days.map(isoFromDay);
@@ -137,6 +139,52 @@ describe("billSchedule", () => {
     const s = billSchedule({ ...base, payments: [], today: d("2027-01-26") });
     expect(s.due.map((x) => isoFromDay(x.day))).toEqual(["2026-11-25", "2026-12-25", "2027-01-25"]);
     expect(s.due.every((x) => x.overdue)).toBe(true);
+  });
+});
+
+describe("billsInMonth", () => {
+  const bill = (over: Partial<BillDTO>): BillDTO => ({
+    budgetLineId: "b",
+    name: "Bill",
+    amount: 100,
+    currency: "JMD",
+    frequency: "monthly",
+    billMatch: null,
+    nextUnpaid: "",
+    due: [],
+    dueCount: 0,
+    lastPaid: null,
+    firstDue: "2026-11-25",
+    paid: [],
+    ...over,
+  });
+  const show = (bills: BillDTO[], month: string, today: string) =>
+    billsInMonth(bills, month, today).map((b) => `${b.date} ${b.status}`);
+
+  it("gives each due date in the month its status", () => {
+    const paid = [{ date: "2026-12-02", byMark: true, paidOn: null }];
+    const weekly = bill({ frequency: "weekly", firstDue: "2026-12-02", paid });
+    expect(show([weekly], "2026-12", "2026-12-15")).toEqual([
+      "2026-12-02 paid",
+      "2026-12-09 overdue",
+      "2026-12-16 due",
+      "2026-12-23 upcoming",
+      "2026-12-30 upcoming",
+    ]);
+  });
+
+  it("shows nothing before the first due date, and clamps to short months", () => {
+    const b = bill({ firstDue: "2026-12-31" });
+    expect(show([b], "2026-11", "2026-12-15")).toEqual([]);
+    expect(show([b], "2027-02", "2026-12-15")).toEqual(["2027-02-28 upcoming"]);
+  });
+
+  it("sorts several bills by date", () => {
+    const bills = [bill({ firstDue: "2026-11-28" }), bill({ firstDue: "2026-11-03" })];
+    expect(show(bills, "2026-12", "2026-12-01")).toEqual([
+      "2026-12-03 due",
+      "2026-12-28 upcoming",
+    ]);
   });
 });
 

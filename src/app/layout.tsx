@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
+import { cookies } from "next/headers";
 import { Fira_Sans, Fira_Code } from "next/font/google";
 import { ServiceWorkerRegister } from "@/components/sw-register";
+import { THEMES, THEME_COOKIE, isThemeId, type ThemeId } from "@/lib/themes";
 import "./globals.css";
 
 const firaSans = Fira_Sans({
@@ -28,11 +30,16 @@ export const metadata: Metadata = {
   },
 };
 
-export const viewport: Viewport = {
-  themeColor: "#0f172a",
-};
+async function currentTheme(): Promise<ThemeId> {
+  const value = (await cookies()).get(THEME_COOKIE)?.value;
+  return isThemeId(value) ? value : "default";
+}
 
-export default function RootLayout({
+export async function generateViewport(): Promise<Viewport> {
+  return { themeColor: THEMES[await currentTheme()].background };
+}
+
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
@@ -40,6 +47,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      data-theme={await currentTheme()}
       className={`${firaSans.variable} ${firaCode.variable} h-full antialiased dark`}
     >
       <body className="min-h-full flex flex-col">

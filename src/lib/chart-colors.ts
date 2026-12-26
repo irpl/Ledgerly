@@ -22,13 +22,13 @@ export const INCOME_COLOR = "#059669";
 export const EXPENSE_COLOR = "#dc2626";
 
 /** Single-series line/area (running balance). */
-export const LINE_COLOR = "#3987e5";
+export const LINE_COLOR = "var(--chart-line)";
 
 /** Over-budget marker (status critical; always paired with a label). */
 export const CRITICAL_COLOR = "#d03b3b";
 
-/** Chart chrome. */
-export const GRID_COLOR = "rgba(255,255,255,0.08)";
-export const AXIS_TEXT_COLOR = "#8ba0bf";
-export const TOOLTIP_BG = "#16223f";
-export const SURFACE_COLOR = "#101a34";
+/** Chart chrome: follows the active theme (globals.css). */
+export const GRID_COLOR = "var(--border-subtle)";
+export const AXIS_TEXT_COLOR = "var(--text-muted)";
+export const TOOLTIP_BG = "var(--surface-raised)";
+export const SURFACE_COLOR = "var(--surface)";

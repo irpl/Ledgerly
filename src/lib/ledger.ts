@@ -7,9 +7,16 @@ import type { Prisma } from "@/generated/prisma/client";
 import { userTransaction } from "@/lib/prisma";
 import { recomputeBalances, requireAccount } from "@/lib/accounts";
 import { requireCategory } from "@/lib/categories";
-import { AppError, found } from "@/lib/errors";
+import { localDate } from "@/lib/dates";
+import { ALREADY_PARSED } from "@/lib/email-parser";
+import { AppError, found, uniqueOr } from "@/lib/errors";
 import { syncLoanPayments } from "@/lib/loan-links";
-import { TRANSACTION_INCLUDE, transferDescription, upsertVendor } from "@/lib/transactions";
+import {
+  possibleDuplicates,
+  TRANSACTION_INCLUDE,
+  transferDescription,
+  upsertVendor,
+} from "@/lib/transactions";
 import type { TransactionInput, TransferInput } from "@/lib/validation";
 
 async function checkOwned(
@@ -27,7 +34,7 @@ const signed = (amount: bigint, direction: "out" | "in") => (direction === "out"
 async function requireTransaction(tx: Prisma.TransactionClient, userId: string, id: string) {
   const existing = await tx.transaction.findFirst({
     where: { id, account: { userId } },
-    include: { loanPayment: { select: { accountId: true } } },
+    include: { loanPayments: { select: { accountId: true } } },
   });
   if (existing?.loanSourceId) {
     throw new AppError(
@@ -44,18 +51,52 @@ async function settle(tx: Prisma.TransactionClient, id: string, accountIds: stri
   await recomputeBalances(tx, [...accountIds, ...loanIds]);
 }
 
+/** Refuse what looks like it was already recorded. */
+async function checkNotDuplicate(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  t: { accountId: string; amount: bigint; occurredAt: Date }
+) {
+  const twin = (await possibleDuplicates(userId, [{ ...t, id: "" }], tx)).get("");
+  if (!twin) return;
+  const waiting = twin.status === "confirmed" ? "" : ", waiting in Review";
+  const message = `This may already be recorded: ${twin.name} on ${localDate(twin.occurredAt)}${waiting}.`;
+  throw new AppError(message, 409, [{ field: "allowDuplicate", problem: message }]);
+}
+
+/**
+ * Record a confirmed transaction. With `rawEmailId` it is the one that bank alert was
+ * about; with `allowDuplicate` false, one that looks recorded already is refused.
+ */
 export async function createTransaction(userId: string, data: TransactionInput) {
-  const { vendorName, amount, direction, ...fields } = data;
-  return userTransaction(userId, async (tx) => {
+  const { vendorName, amount, direction, rawEmailId, allowDuplicate, ...fields } = data;
+  const work = userTransaction(userId, async (tx) => {
     await checkOwned(tx, userId, data);
+    if (rawEmailId) {
+      const email = await tx.rawEmail.findFirst({
+        where: { id: rawEmailId, userId },
+        select: { transaction: { select: { id: true } } },
+      });
+      if (found(email, "email", rawEmailId).transaction) throw new AppError(ALREADY_PARSED, 409);
+    }
+    const entry = { ...fields, amount: signed(amount, direction) };
+    if (allowDuplicate === false) await checkNotDuplicate(tx, userId, entry);
     const vendorId = await upsertVendor(tx, userId, vendorName, data.categoryId);
     const created = await tx.transaction.create({
-      data: { ...fields, vendorId, amount: signed(amount, direction) },
+      data: { ...entry, vendorId, rawEmailId, source: rawEmailId ? "email" : "manual" },
       include: TRANSACTION_INCLUDE,
     });
+    if (rawEmailId) {
+      await tx.rawEmail.update({
+        where: { id: rawEmailId },
+        data: { parseStatus: "parsed", parseError: null, createdTransactionId: created.id },
+      });
+    }
     await settle(tx, created.id, [created.accountId]);
     return created;
   });
+  // A re-parse running at the same moment can record the email first.
+  return rawEmailId ? uniqueOr(ALREADY_PARSED, work) : work;
 }
 
 /** Change the given fields; anything left undefined stays as it was. */
@@ -118,10 +159,10 @@ export async function confirmTransaction(userId: string, id: string, categoryId?
 /** Delete a transaction, or both legs when it is part of a transfer. Returns the rows removed. */
 export async function deleteTransaction(userId: string, id: string) {
   return userTransaction(userId, async (tx) => {
-    const { transferGroupId, rawEmailId, loanPayment } = await requireTransaction(tx, userId, id);
+    const { transferGroupId, rawEmailId, loanPayments } = await requireTransaction(tx, userId, id);
     const where = transferGroupId ? { transferGroupId } : { id };
     const rows = await tx.transaction.findMany({ where, select: { accountId: true } });
-    // The foreign key removes a mirrored loan payment along with its source.
+    // The foreign key removes the mirrored loan payments along with their source.
     await tx.transaction.deleteMany({ where });
     if (rawEmailId) {
       // Keep the email but mark it ignored so it doesn't return to the review queue.
@@ -130,10 +171,7 @@ export async function deleteTransaction(userId: string, id: string) {
         data: { parseStatus: "ignored", createdTransactionId: null },
       });
     }
-    await recomputeBalances(
-      tx,
-      [...rows, ...(loanPayment ? [loanPayment] : [])].map((row) => row.accountId)
-    );
+    await recomputeBalances(tx, [...rows, ...loanPayments].map((row) => row.accountId));
     return { count: rows.length, transferGroupId };
   });
 }
