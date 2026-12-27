@@ -197,6 +197,36 @@ describe("scheduled budget changes", () => {
     expect((await line(id)).amount).toBe(15_000n);
   });
 
+  it("keeps a category free for a loan line once a change into it is scheduled", async () => {
+    const { input, edit } = await setup();
+    const { id: categoryId } = await prisma.category.create({ data: { userId, name: "Car", kind: "expense" } });
+    const { id: loanAccountId } = await prisma.account.create({
+      data: { userId, name: "Car loan", type: "loan", currency: "JMD", openingBalance: 0n, currentBalance: 0n },
+    });
+    const loanLine = { ...input, name: "Car loan", categoryId, loanAccountId };
+    await edit({ categoryId, effectivePeriod: "2026-07" });
+    const refused = await createLine(req(loanLine), none);
+    expect(refused.status).toBe(400);
+    const message = '"Car loan" and "Groceries" would both use the category "Car".';
+    expect((await refused.json()).error).toContain(message);
+    // The other way round: the loan line is the one that is to move.
+    await edit({ categoryId: input.categoryId, effectivePeriod: "2026-07" });
+    const { budgetLine } = await (await createLine(req(loanLine), none)).json();
+    const { id: boat } = await prisma.category.create({ data: { userId, name: "Boat", kind: "expense" } });
+    const params = { params: Promise.resolve({ id: budgetLine.id }) };
+    expect((await editLine(req({ categoryId: boat, effectivePeriod: "2026-08" }), params)).status).toBe(200);
+    expect(await edit({ categoryId: boat })).toBe(400);
+    // And a line can't be given a loan while it is set to move in with another one.
+    const { id: fun } = await prisma.category.create({ data: { userId, name: "Fun", kind: "expense" } });
+    expect((await createLine(req({ ...input, name: "Cinema", categoryId: fun }), none)).status).toBe(201);
+    expect(await edit({ categoryId: fun, effectivePeriod: "2026-09" })).toBe(200);
+    expect(await edit({ loanAccountId })).toBe(400);
+    // Moving it now moves the changes waiting for it too, unless they set the category themselves.
+    const { id: bike } = await prisma.category.create({ data: { userId, name: "Bike", kind: "expense" } });
+    expect(await edit({ categoryId: bike, effectivePeriod: "2026-09" })).toBe(200);
+    expect(await edit({ loanAccountId })).toBe(200);
+  });
+
   it("survives moving the start day", async () => {
     const { id, edit } = await setup();
     await edit({ amount: 150, effectivePeriod: "2026-07" });

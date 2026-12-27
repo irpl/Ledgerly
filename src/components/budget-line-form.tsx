@@ -63,7 +63,7 @@ function LoanSplits({
             value={accountId}
             disabled={i === 0}
             onChange={(e) => update(i, { accountId: e.target.value })}
-            className="input min-w-0 flex-1"
+            className="input h-10.5 py-0! min-w-0 flex-1"
           >
             {PICK}
             {options(

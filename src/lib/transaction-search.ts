@@ -23,11 +23,17 @@ export type TransactionFilters = {
   excludeTransfers?: boolean;
 };
 
+/** Case-insensitive "contains". Prisma leaves %, _ and \ as they are, and those are wildcards. */
+export const containsText = (text: string) => ({
+  contains: text.replace(/[\\%_]/g, "\\$&"),
+  mode: "insensitive" as const,
+});
+
 export function transactionWhere(
   userId: string,
   f: TransactionFilters
 ): Prisma.TransactionWhereInput {
-  const contains = f.search ? { contains: f.search, mode: "insensitive" as const } : null;
+  const contains = f.search ? containsText(f.search) : null;
   return {
     account: { userId, currency: f.currency },
     accountId: f.accountId,

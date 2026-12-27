@@ -22,6 +22,7 @@ import { PeriodNav } from "@/components/period-nav";
 import { Page, Stat } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Budget" };
 
 /**
  * Budget vs actual for one period, a comparison per currency: figures in
@@ -186,7 +187,10 @@ export default async function BudgetPage(props: { searchParams: Promise<{ month?
 
       <BudgetLines
         lines={lines}
-        categories={categories.filter((c) => c.kind !== "income")}
+        // An income category only where a line uses it, so that line's form shows its own.
+        categories={categories.filter(
+          (c) => c.kind !== "income" || lines.some((line) => line.categoryId === c.id)
+        )}
         accounts={accounts}
         today={localDate()}
         coming={coming}

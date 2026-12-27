@@ -70,6 +70,8 @@ Things worth knowing when reading the output:
   `src/lib/mcp/shared.ts` on the way out.
 - **Signs are preserved**: money out is negative, money in is positive. A card
   or loan you owe on has a negative balance.
+- **Times are local, with their offset** (`2026-11-30T20:15:00-05:00`), so they start
+  with the day the app shows. The CSV export writes them the same way.
 - **Per currency, always.** Totals are keyed by currency and never summed across
   currencies — there is no FX conversion (spec §3.1 is still unbuilt).
 - **Transfers are not spending.** `create_transfer` and `update_transfer` write

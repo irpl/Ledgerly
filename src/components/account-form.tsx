@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import type { AccountDTO, AccountTypeValue, LoanKindValue } from "@/lib/account-shared";
 import {
   ACCOUNT_TYPES,
@@ -9,7 +8,7 @@ import {
   LIABILITY_TYPES,
 } from "@/lib/account-shared";
 import { minorToMajor } from "@/lib/money";
-import { DECIMAL, Field, SaveForm, SelectField, labelOptions } from "@/components/fields";
+import { DATE, DECIMAL, Field, SaveForm, SelectField, labelOptions } from "@/components/fields";
 import { useForm } from "@/components/use-form";
 
 const LOAN_KIND_LABELS: Record<LoanKindValue, string> = {
@@ -30,7 +29,6 @@ const dateText = (iso?: string | null) => iso?.slice(0, 10) ?? "";
 const optional = (text: string) => (text ? parseFloat(text) : null);
 
 export function AccountForm({ account }: { account?: AccountDTO }) {
-  const router = useRouter();
   const loan = account?.loanDetails;
   const form = useForm(
     "",
@@ -54,7 +52,7 @@ export function AccountForm({ account }: { account?: AccountDTO }) {
       budget: majorText(loan?.monthlyBudget),
       nextPayment: dateText(loan?.nextPaymentDate),
     },
-    { to: "/accounts" }
+    { to: account ? `/accounts/${account.id}` : "/accounts" }
   );
   const { values, set, bind, fail } = form;
   const { type } = values;
@@ -118,7 +116,7 @@ export function AccountForm({ account }: { account?: AccountDTO }) {
       form={form}
       save={save}
       label={account ? "Save changes" : "Create account"}
-      onCancel={() => router.back()}
+      onCancel={form.cancel}
       button="px-5"
       className="space-y-4 max-w-lg"
     >
@@ -210,14 +208,10 @@ export function AccountForm({ account }: { account?: AccountDTO }) {
               required
               {...bind("term")}
             />
-            <Field label="Start date" type="date" required {...bind("startDate")} />
+            <Field label="Start date" {...DATE} required {...bind("startDate")} />
             <Field label="Monthly payment" min="0" {...DECIMAL} {...bind("payment")} />
             <Field label="Monthly budget (optional)" min="0" {...DECIMAL} {...bind("budget")} />
-            <Field
-              label="Next payment date (optional)"
-              type="date"
-              {...bind("nextPayment")}
-            />
+            <Field label="Next payment date (optional)" {...DATE} {...bind("nextPayment")} />
           </div>
         </fieldset>
       )}

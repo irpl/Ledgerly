@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { REPORTING_CURRENCY } from "@/lib/reporting-currency";
 import { requireUserId } from "@/lib/current-user";
 import { toTransactionDTO, TRANSACTION_INCLUDE } from "@/lib/transactions";
+import { editHref } from "@/lib/transaction-shared";
 import { getCategoryBudgetForPeriod } from "@/lib/budget-history";
 import { formatMoney } from "@/lib/money";
 import { localDate } from "@/lib/dates";
@@ -14,6 +15,7 @@ import { PeriodNav } from "@/components/period-nav";
 import { BudgetLeft, TransactionLink, also } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Budget category" };
 
 /**
  * The transactions behind one row of Budget vs actual. The filter mirrors
@@ -57,6 +59,7 @@ export default async function BudgetCategoryPage(props: {
   const hasBudget = budgeted > 0 || overridden;
   const money = (minor: number) =>
     formatMoney(minor, currency, { code: currency !== REPORTING_CURRENCY });
+  const periodHref = (label: string) => `/budget/${categoryId}?month=${label}&currency=${currency}`;
 
   return (
     <div className="space-y-6">
@@ -69,13 +72,10 @@ export default async function BudgetCategoryPage(props: {
         </Link>
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <h1 className="text-2xl font-bold wrap-anywhere">{category.name}</h1>
-          <PeriodNav
-            period={period}
-            href={(label) => `/budget/${categoryId}?month=${label}&currency=${currency}`}
-          />
+          <PeriodNav period={period} href={periodHref} />
         </div>
         <div className="card space-y-2 text-sm">
-          <div className="flex items-baseline justify-between gap-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <span className="text-muted">
               <span className="amount text-foreground font-semibold">{money(spent)}</span>
               {hasBudget ? (
@@ -111,7 +111,7 @@ export default async function BudgetCategoryPage(props: {
       ) : (
         <ul className="list-card">
           {transactions.map((t) => (
-            <TransactionLink key={t.id} t={t} href={`/transactions/${t.id}/edit`}>
+            <TransactionLink key={t.id} t={t} href={editHref(t.id, periodHref(period.label))}>
               {localDate(t.occurredAt)} · {t.accountName}
               {also(t.vendorName && t.description)}
             </TransactionLink>

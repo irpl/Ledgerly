@@ -3,10 +3,11 @@
 // A confirmed outflow in a loan-linked line's category also pays the loan down:
 // a mirror payment (+amount) is written to the loan and kept in step with its
 // source. A line can split its payments instead: each account then gets a set
-// amount, and a loan is also charged a month's interest. The source stays ordinary spending, so Budget vs actual still counts
-// it. The mirror carries its own transferGroupId, so every income/expense
-// rollup (which already skips transfers) leaves it out and nothing is counted
-// twice, while the Liabilities view counts it as a payment received.
+// amount, and a loan is also charged a month's interest. The source stays
+// ordinary spending, so Budget vs actual still counts it. The mirror carries its
+// own transferGroupId, so every income/expense rollup (which already skips
+// transfers) leaves it out and nothing is counted twice, while the Liabilities
+// view counts it as a payment received.
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import { AppError } from "@/lib/errors";
@@ -116,35 +117,34 @@ export function nextLoanLinkedFrom(
 }
 
 /**
- * Check the rule that keeps "which line did this transaction mean" unambiguous:
- * a loan-linked budget line must be the only line using its category.
+ * Check the rule that keeps "which line did this transaction mean" unambiguous: a
+ * loan-linked budget line must be the only line using its category, now and once the
+ * scheduled changes are made. For a line just saved, in the same database transaction,
+ * so that a refusal undoes the save.
  */
 export async function checkLoanLink(
+  tx: Prisma.TransactionClient,
   userId: string,
-  line: { id?: string; categoryId: string; loanAccountId: string | null },
-  db: Prisma.TransactionClient = prisma
+  id: string
 ): Promise<void> {
-  if (line.loanAccountId) {
-    const loan = await db.account.findFirst({
-      where: { id: line.loanAccountId, userId, type: "loan" },
-    });
-    if (!loan) throw new AppError("Pick one of your loan accounts.");
+  const lines = await tx.budgetLine.findMany({ where: { userId } });
+  const scheduled = await tx.budgetLineRevision.findMany({ where: { userId, scheduled: true } });
+  const categoriesOf = (line: (typeof lines)[number]) => [
+    line.categoryId,
+    ...scheduled.filter((c) => c.budgetLineId === line.id).map((c) => c.categoryId),
+  ];
+  const line = lines.find((l) => l.id === id)!;
+  const own = categoriesOf(line);
+  for (const other of lines) {
+    if (other === line || !(line.loanAccountId || other.loanAccountId)) continue;
+    const shared = categoriesOf(other).find((categoryId) => own.includes(categoryId));
+    if (!shared) continue;
+    const { name } = await tx.category.findUniqueOrThrow({ where: { id: shared } });
+    throw new AppError(
+      `"${line.name}" and "${other.name}" would both use the category "${name}". ` +
+        "A line that pays down a loan needs a category of its own."
+    );
   }
-  const other = await db.budgetLine.findFirst({
-    where: {
-      userId,
-      categoryId: line.categoryId,
-      id: { not: line.id },
-      ...(line.loanAccountId ? {} : { loanAccountId: { not: null } }),
-    },
-    select: { name: true },
-  });
-  if (!other) return;
-  throw new AppError(
-    line.loanAccountId
-      ? `"${other.name}" already uses this category. A line that pays down a loan needs a category of its own.`
-      : `This category belongs to "${other.name}", which pays down a loan. Pick another category.`
-  );
 }
 
 /** Check how a line shares its payments out between accounts. */

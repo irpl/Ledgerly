@@ -20,11 +20,13 @@ function LoginForm() {
       const res = await signIn("credentials", { ...form.values, redirect: false });
       if (!res) return { data: null, error: UNREACHABLE };
       if (!res.error) return { data: true, error: null };
-      const error =
-        res.code === "too_many_attempts"
-          ? "Too many attempts. Wait 15 minutes, then try again."
-          : "Invalid email or password.";
-      return { data: null, error };
+      if (res.code === "too_many_attempts") {
+        return { data: null, error: "Too many attempts. Wait 15 minutes, then try again." };
+      }
+      // Any other error is the server's own, such as a database that is down.
+      const refused = res.error === "CredentialsSignin";
+      const failed = "The server couldn't check your sign-in. Try again in a minute.";
+      return { data: null, error: refused ? "Invalid email or password." : failed };
     });
     if (!signedIn) return;
     router.push(safeCallbackUrl(searchParams.get("callbackUrl"), window.location.origin));

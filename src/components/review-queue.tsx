@@ -15,11 +15,18 @@ import {
 } from "lucide-react";
 import type { AccountDTO } from "@/lib/account-shared";
 import { send, type SendResult } from "@/lib/send";
-import type { PossibleDuplicate, TransactionDTO } from "@/lib/transaction-shared";
+import { editHref, type PossibleDuplicate, type TransactionDTO } from "@/lib/transaction-shared";
 import { AddSection } from "@/components/add-section";
-import { CategoryOptions, FormError } from "@/components/fields";
+import { CategoryOptions, FormError, SelectField } from "@/components/fields";
 import { DIRECTIONS, ParserRuleForm, type EditableRule } from "@/components/parser-rule-form";
-import { Button, RowActions, Section, TransactionRow, transactionName } from "@/components/ui";
+import {
+  Button,
+  Newest,
+  RowActions,
+  Section,
+  TransactionRow,
+  transactionName,
+} from "@/components/ui";
 import { closeForm, useSend } from "@/components/use-form";
 
 // Dates are text from the server, whose time zone the browser may not share.
@@ -54,7 +61,7 @@ function PendingRow({ item, categories }: { item: PendingItem; categories: Categ
 
   const confirm = () => run(`${url}/confirm`, "POST", { categoryId: categoryId || null });
   const discard = () =>
-    confirmDelete(url, "Discard this transaction? The email will be marked ignored.");
+    confirmDelete(`${url}?pending`, "Discard this transaction? The email will be marked ignored.");
 
   return (
     <li className="p-4 space-y-2">
@@ -77,7 +84,7 @@ function PendingRow({ item, categories }: { item: PendingItem; categories: Categ
           <TriangleAlert size={14} className="mt-px shrink-0" aria-hidden />
           <span>
             Same amount as{" "}
-            <Link href={`/transactions/${duplicate.id}/edit`} className="underline">
+            <Link href={editHref(duplicate.id, "/review")} className="underline">
               {duplicate.name} on {duplicate.occurredAt}
             </Link>
             {duplicate.status === "confirmed" ? ", already recorded" : ", also pending"}. If
@@ -86,20 +93,22 @@ function PendingRow({ item, categories }: { item: PendingItem; categories: Categ
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <select
+        <SelectField
+          label={`Category for ${transactionName(item) ?? "this transaction"}`}
+          labelClass="sr-only"
           value={categoryId}
           onChange={(e) => setCategoryId(e.target.value)}
           disabled={busy}
-          aria-label={`Category for ${transactionName(item) ?? "this transaction"}`}
-          className="input w-full sm:w-48 px-2! py-1.5! text-xs"
+          box="w-full sm:w-48"
+          className="h-7.5! px-2! text-xs"
         >
           <option value="">No category</option>
           <CategoryOptions categories={categories} moneyIn={item.amount > 0} chosen={categoryId} />
-        </select>
+        </SelectField>
         <Button icon={Check} size={14} onClick={confirm} disabled={busy} className="btn-primary btn-sm">
           Confirm
         </Button>
-        <Link href={`/transactions/${item.id}/edit`} className="btn-ghost btn-sm">
+        <Link href={editHref(item.id, "/review")} className="btn-ghost btn-sm">
           Edit first
         </Link>
         <Button icon={Trash2} size={14} onClick={discard} disabled={busy} className="btn-danger btn-sm">
@@ -323,12 +332,15 @@ function List({ empty, children }: { empty: string; children: ReactNode[] }) {
 export function ReviewQueue({
   pending,
   unmatchedEmails,
+  unmatchedCount,
   rules,
   accounts,
   categories,
 }: {
   pending: PendingItem[];
+  /** The newest of the `unmatchedCount` there are. */
   unmatchedEmails: UnmatchedEmail[];
+  unmatchedCount: number;
   rules: RuleItem[];
   accounts: AccountDTO[];
   categories: CategoryOption[];
@@ -343,12 +355,13 @@ export function ReviewQueue({
         </List>
       </Section>
 
-      <Section title={`Unmatched emails (${unmatchedEmails.length})`}>
+      <Section title={`Unmatched emails (${unmatchedCount})`}>
         <List empty="No unmatched emails.">
           {unmatchedEmails.map((email) => (
             <EmailRow key={email.id} email={email} accounts={accounts} />
           ))}
         </List>
+        <Newest shown={unmatchedEmails.length} total={unmatchedCount} />
       </Section>
 
       <AddSection

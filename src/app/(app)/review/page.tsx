@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getAdminUser, requireUserId } from "@/lib/current-user";
 import { possibleDuplicates, toTransactionDTO, TRANSACTION_INCLUDE } from "@/lib/transactions";
@@ -9,17 +10,23 @@ import { UnroutedEmails } from "@/components/unrouted-emails";
 import { Page } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Review" };
+
+/** How many emails each list shows. */
+const LISTED = 50;
 
 /** Admins also see emails no user matched, and can assign them. */
 async function Unrouted() {
   if (!(await getAdminUser())) return null;
+  const where = { userId: null };
+  const count = await prisma.rawEmail.count({ where });
+  if (count === 0) return null;
   const emails = await prisma.rawEmail.findMany({
-    where: { userId: null },
+    where,
     orderBy: { receivedAt: "desc" },
-    take: 50,
+    take: LISTED,
     select: { id: true, fromAddress: true, toAddress: true, subject: true, receivedAt: true },
   });
-  if (emails.length === 0) return null;
   const users = await prisma.user.findMany({
     select: { id: true, email: true, displayName: true },
     orderBy: { email: "asc" },
@@ -27,6 +34,7 @@ async function Unrouted() {
   return (
     <UnroutedEmails
       emails={emails.map((e) => ({ ...e, receivedAt: localDate(e.receivedAt) }))}
+      count={count}
       users={users.map((u) => [u.id, u.displayName ? `${u.displayName} (${u.email})` : u.email])}
     />
   );
@@ -34,17 +42,22 @@ async function Unrouted() {
 
 export default async function ReviewPage() {
   const userId = await requireUserId();
-  const [pending, emails, rules, accounts, categories] = await Promise.all([
+  const unmatched: Prisma.RawEmailWhereInput = {
+    userId,
+    parseStatus: { in: ["unparsed", "failed"] },
+  };
+  const [pending, emails, unmatchedCount, rules, accounts, categories] = await Promise.all([
     prisma.transaction.findMany({
       where: { status: "pending_review", account: { userId } },
       include: { ...TRANSACTION_INCLUDE, rawEmail: true },
       orderBy: { createdAt: "desc" },
     }),
     prisma.rawEmail.findMany({
-      where: { userId, parseStatus: { in: ["unparsed", "failed"] } },
+      where: unmatched,
       orderBy: { receivedAt: "desc" },
-      take: 50,
+      take: LISTED,
     }),
+    prisma.rawEmail.count({ where: unmatched }),
     prisma.parserRule.findMany({
       where: { userId },
       include: {
@@ -78,6 +91,7 @@ export default async function ReviewPage() {
           receivedAt: localDate(e.receivedAt),
           body: e.body.length > 4000 ? `${e.body.slice(0, 4000)}…` : e.body,
         }))}
+        unmatchedCount={unmatchedCount}
         rules={rules.map(({ account, _count, ...rule }) => ({
           ...rule,
           accountName: account.name,

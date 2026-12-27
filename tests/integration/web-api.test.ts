@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
+import { localISO } from "@/lib/dates";
 
 const session = vi.hoisted(() => ({ id: null as string | null, admin: false }));
 vi.mock("@/lib/current-user", () => ({
@@ -135,13 +136,47 @@ describe("a user's data", () => {
     expect((await prisma.account.findUniqueOrThrow({ where: { id: accountId } })).currentBalance).toBe(7_750n);
     const csv = await api("GET", "/api/export?entity=transactions");
     expect(csv.body).toContain("Hi-Lo");
+    expect(csv.body).toContain(`,${localISO("2026-07-15T17:00:00Z")},NCB,JMD,-12.50,Food,`);
+    const lines = await api("GET", "/api/export?entity=budget-lines");
+    expect(lines.body).toContain(",50.00,true,2026-07-20,");
     expect((await api("GET", "/api/export?entity=toString")).status).toBe(400);
+    const { GET } = await routes.get("/api/export")!();
+    const file = await GET(new NextRequest("http://test/api/export?entity=accounts"), {});
+    expect(new Uint8Array(await file.arrayBuffer()).slice(0, 3)).toEqual(new Uint8Array([0xef, 0xbb, 0xbf]));
     const headers = { "sec-fetch-site": "same-site" };
     const crossSite = await api("POST", "/api/accounts", {}, undefined, headers);
     expect(crossSite.status).toBe(403);
     for (const path of ["/api/budget-lines/[id]", "/api/transactions/[id]", "/api/income-plan/[id]"]) {
       expect((await api("DELETE", path, undefined, ids[path])).body).toMatchObject({ ok: true });
     }
+  });
+
+  it("exports every budget period as it stands now, opened on the Budget page or not", async () => {
+    await signIn();
+    const { accountId, categoryId } = await makeEverything();
+    const spend = (day: string, amount: number) =>
+      api("POST", "/api/transactions", {
+        accountId, categoryId, amount, direction: "out", occurredAt: `${day}T12:00:00Z`,
+      });
+    const march = async () =>
+      (await api("GET", "/api/export?entity=budget-actuals")).body
+        .split("\r\n")
+        .filter((row: string) => row.startsWith("2026-03"));
+    await spend("2026-03-10", 10);
+    expect(await march()).toEqual(["2026-03,Food,0.00,10.00"]);
+    await spend("2026-03-11", 5);
+    expect(await march()).toEqual(["2026-03,Food,0.00,15.00"]);
+  });
+
+  it("discards a transaction in Review only while it is pending", async () => {
+    await signIn();
+    const id = (await makeEverything()).ids["/api/transactions/[id]"];
+    const discard = () => api("DELETE", "/api/transactions/[id]?pending", undefined, id);
+    const refused = await discard();
+    expect([refused.status, refused.body.error]).toEqual([409, "That transaction is already confirmed."]);
+    await prisma.transaction.update({ where: { id }, data: { status: "pending_review" } });
+    expect((await discard()).status).toBe(200);
+    expect(await prisma.transaction.count({ where: { id } })).toBe(0);
   });
 
   it("can't be seen, changed or used by another user", async () => {

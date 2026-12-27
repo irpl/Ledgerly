@@ -8,12 +8,13 @@ import {
   recordBudgetLineRevision,
   setPeriodBudgetOverride,
 } from "@/lib/budget-history";
+import { getLiabilityRows } from "@/lib/liabilities";
 
 describe("budgetVsActual (spec Table 3-1)", () => {
   beforeEach(resetDb);
   afterAll(() => prisma.$disconnect());
 
-  it("pairs budgeted vs spent per category, persisting a snapshot", async () => {
+  it("pairs budgeted vs spent per category", async () => {
     const user = await createTestUser();
     const account = await prisma.account.create({
       data: { userId: user.id, name: "NCB", type: "checking", currency: "JMD", openingBalance: 0n, currentBalance: 0n },
@@ -72,9 +73,6 @@ describe("budgetVsActual (spec Table 3-1)", () => {
     expect(byName.Housing.spent).toBe(0);
     expect(byName.Food.budgeted).toBe(0);
     expect(byName.Food.spent).toBe(541_250); // transfer + next-month excluded
-
-    const persisted = await prisma.budgetPeriodActual.findMany({ where: { periodLabel: "2026-07" } });
-    expect(persisted).toHaveLength(2);
   });
 
   it("ignores paused budget lines", async () => {
@@ -188,7 +186,7 @@ describe("budgetVsActual (spec Table 3-1)", () => {
     expect(octByName.Gym).toMatchObject({ budgeted: 500_000, spent: 0 });
     expect(octByName.Miscellaneous).toBeUndefined();
 
-    // Category drill-down helper agrees with 2026-10's snapshot.
+    // Category drill-down helper agrees with 2026-10's row.
     const octUtil = await getCategoryBudgetForPeriod(user.id, "2026-10", utilities.id);
     expect(octUtil.budgeted).toBe(800_000);
     expect(octUtil.lines.map((l) => l.name)).toEqual(["JPS"]);
@@ -257,7 +255,7 @@ describe("money back in a spending category", () => {
   it("lowers spending instead of counting as income, everywhere", async () => {
     const user = await createTestUser();
     const account = await prisma.account.create({
-      data: { userId: user.id, name: "Cash", type: "cash", currency: "JMD", openingBalance: 0n, currentBalance: 0n },
+      data: { userId: user.id, name: "Visa", type: "credit_card", currency: "JMD", openingBalance: 0n, currentBalance: 0n },
     });
     const category = (name: string, kind: "expense" | "income" | "both") =>
       prisma.category.create({ data: { userId: user.id, name, kind } });
@@ -294,6 +292,7 @@ describe("money back in a spending category", () => {
     const expected = { income: 206_000, expense: 580_000 };
     expect((await periodTotals(user.id, start, end)).get("JMD")).toEqual(expected);
     expect((await monthlyIncomeExpense(user.id, 1)).get("JMD")![0]).toMatchObject(expected);
+    expect(await getLiabilityRows(user.id)).toMatchObject([{ spent: expected.expense }]);
   });
 });
 

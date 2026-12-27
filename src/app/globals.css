@@ -10,7 +10,8 @@
   --surface-raised: #16223f;
   --primary: #1e40af;
   --primary-hover: #1d4ed8;
-  --secondary: #3b82f6;
+  /* Light enough to read on the tinted badges and the open nav link (4.6:1). */
+  --secondary: #5291f8;
   --accent: #059669;
   /* Darker than the accent, so white text on it is readable (5.5:1). */
   --button: #047857;
@@ -114,9 +115,36 @@
   overflow: hidden;
 }
 
+/* What the Tab key reaches stops above the bottom bar and the + button. */
+@media (width < 48rem) {
+  :root {
+    scroll-padding-bottom: 9rem;
+  }
+}
+
 body {
-  @apply bg-background text-foreground;
+  /* A long address or name wraps instead of widening the page. */
+  @apply bg-background text-foreground break-words;
   font-family: var(--font-fira-sans), system-ui, sans-serif;
+}
+
+/* An iPhone zooms the page into a field whose text is smaller than this. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+}
+
+/* Windows high contrast replaces the colors that show what is chosen, so these are its own. */
+@media (forced-colors: active) {
+  [aria-pressed="true"],
+  [aria-current] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 
 [data-theme="bisexual"] body {
@@ -127,7 +155,7 @@ body {
   @apply rounded-xl border border-border-subtle bg-surface p-4;
 }
 @utility input {
-  @apply w-full rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-foreground placeholder:text-muted/60 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-secondary focus:border-transparent;
+  @apply w-full rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-foreground placeholder:text-muted/60 transition-colors duration-200 focus:outline-hidden focus:ring-2 focus:ring-secondary focus:border-transparent;
 }
 @utility label {
   @apply block text-sm font-medium mb-1 text-foreground;
@@ -151,7 +179,7 @@ body {
   @apply px-3! py-1.5! text-xs;
 }
 @utility focus-ring {
-  @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary;
+  @apply focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-secondary;
 }
 @utility section-title {
   @apply text-sm font-semibold text-muted uppercase tracking-wide;

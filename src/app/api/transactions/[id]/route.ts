@@ -10,7 +10,9 @@ export const PATCH = userRoute(async ({ userId, id, body }) => {
   return { transaction: toTransactionDTO(await updateTransaction(userId, id, data)) };
 });
 
-export const DELETE = userRoute(async ({ userId, id }) => {
-  const { transferGroupId } = await deleteTransaction(userId, id);
+/** With `?pending`, only while it still waits in Review. */
+export const DELETE = userRoute(async ({ req, userId, id }) => {
+  const pendingOnly = req.nextUrl.searchParams.has("pending");
+  const { transferGroupId } = await deleteTransaction(userId, id, pendingOnly);
   return { ok: true, deletedGroup: transferGroupId !== null };
 });

@@ -148,8 +148,8 @@ describe("admins", () => {
 });
 
 describe("the proxy", () => {
-  const pass = (req: NextRequest) =>
-    (proxy as unknown as (req: NextRequest, ctx: object) => Promise<Response>)(req, {});
+  const pass = async (req: NextRequest) =>
+    (await proxy(req, { params: Promise.resolve({}) })) as Response;
   const visit = async (path: string) => (await pass(request(path))).headers.get("location");
 
   it("sends a visitor to the login page and back", async () => {
@@ -159,6 +159,21 @@ describe("the proxy", () => {
     await signIn((await createTestUser()).email);
     expect(await visit("/budget")).toBeNull();
     expect(await visit("/login")).toBe("http://test/");
+  });
+
+  it("renews the session on a page load only, so a late prefetch can't undo signing out", async () => {
+    await signIn((await createTestUser()).email);
+    const cookiesFor = async (mode: string) => {
+      const req = request("/budget");
+      req.headers.set("sec-fetch-mode", mode);
+      return (await pass(req)).headers.getSetCookie().join();
+    };
+    expect(await cookiesFor("navigate")).toContain("authjs.session-token=");
+    expect(await cookiesFor("cors")).toBe("");
+  });
+
+  it("refuses an address with a NUL character, which the database can't look up", async () => {
+    expect((await pass(request("/transactions?q=a%00b"))).status).toBe(400);
   });
 
   it("refuses a form sent after signing out, rather than answering with the login page", async () => {

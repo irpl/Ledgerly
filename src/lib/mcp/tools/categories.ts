@@ -82,7 +82,8 @@ export const categoryTools = [
       vendors: (await listVendors(userId, search, limit)).map((v) => ({
         id: v.id,
         name: v.name,
-        usageCount: v.usageCount,
+        // The stored counter only sorts: it also goes up when a transaction is edited.
+        usageCount: v._count.transactions,
         lastUsedAt: v.lastUsedAt,
         defaultCategoryId: v.defaultCategoryId,
         defaultCategory: v.defaultCategory?.name ?? null,

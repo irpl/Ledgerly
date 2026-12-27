@@ -1,6 +1,6 @@
 # Email ingestion setup
 
-Two supported intake paths:
+Three supported intake paths:
 
 - **Option A — Cloudflare Email Routing** (§2): requires the domain's DNS to be
   on Cloudflare. Uses the generic JSON endpoint.

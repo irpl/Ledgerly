@@ -15,6 +15,7 @@ import { UserManagement } from "@/components/settings/user-management";
 import { Page, Section, also } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Settings" };
 
 const EXPORTS: [entity: string, label: string, note: string][] = [
   ["transactions", "Transactions", "every transaction with account, category, vendor"],
@@ -24,7 +25,7 @@ const EXPORTS: [entity: string, label: string, note: string][] = [
   ["vendors", "Vendors", "autocomplete memory"],
   ["budget-lines", "Budget lines", "planned expenses with normalized monthly"],
   ["income-plan", "Income plan", "planned monthly income"],
-  ["budget-actuals", "Budget vs actual history", "monthly snapshots per category"],
+  ["budget-actuals", "Budget vs actual history", "every period so far, by category"],
   ["parser-rules", "Parser rules", "email matching rules"],
   ["raw-emails", "Raw emails", "ingested bank alerts, full bodies"],
 ];

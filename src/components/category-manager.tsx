@@ -17,16 +17,15 @@ const ADD = (
 
 function ColorPicker({ value, onChange }: { value: string; onChange: (c: string) => void }) {
   return (
-    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Color">
-      {CATEGORY_COLORS.map((c) => (
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Color">
+      {Object.entries(CATEGORY_COLORS).map(([c, name]) => (
         <button
           key={c}
           type="button"
-          role="radio"
-          aria-checked={value === c}
-          aria-label={c}
+          aria-pressed={value === c}
+          aria-label={name}
           onClick={() => onChange(c)}
-          className={`h-6 w-6 rounded-full cursor-pointer transition-transform duration-150 hover:scale-110 focus-ring ${
+          className={`h-6 w-6 rounded-full cursor-pointer transition-transform duration-150 hover:scale-110 focus-ring forced-color-adjust-none ${
             value === c ? "ring-2 ring-white/80 scale-110" : ""
           }`}
           style={{ backgroundColor: c }}
@@ -109,7 +108,7 @@ function CategoryRow({ category }: { category: CategoryDTO }) {
 }
 
 export function CategoryManager({ categories }: { categories: CategoryDTO[] }) {
-  const form = useForm("cat", { name: "", kind: "expense", color: CATEGORY_COLORS[0] as string });
+  const form = useForm("cat", { name: "", kind: "expense", color: Object.keys(CATEGORY_COLORS)[0] });
   const { values, set, bind } = form;
 
   async function create() {

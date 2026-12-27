@@ -1,7 +1,6 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useRouter } from "next/navigation";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import type { AccountDTO } from "@/lib/account-shared";
 import type { CategoryDTO } from "@/lib/category-shared";
@@ -61,7 +60,6 @@ export function TransactionForm({
   /** Page to go to after saving. */
   returnTo?: string;
 }) {
-  const router = useRouter();
   // Opened from Review via "Edit first": saving can confirm it in the same step.
   const isPending = transaction?.status === "pending_review";
   const form = useForm(
@@ -74,7 +72,7 @@ export function TransactionForm({
       vendor: transaction?.vendorName ?? "",
       ...entryValues(transaction ?? alert),
     },
-    { to: isPending ? "/review" : returnTo }
+    { to: returnTo }
   );
   const { values, set, bind, fail, attempt } = form;
   const { direction, account, category } = values;
@@ -83,7 +81,8 @@ export function TransactionForm({
 
   function nameVendor(name: string) {
     // The category last used with a vendor fills in only if none is chosen yet.
-    const remembered = vendors.find((v) => v.name === name)?.defaultCategoryId;
+    const known = name.trim().toLowerCase();
+    const remembered = vendors.find((v) => v.name.toLowerCase() === known)?.defaultCategoryId;
     const fits = categories.some((c) => c.id === remembered && c.kind !== wrongKind);
     set({ vendor: name, category: category || (fits && remembered) || "" });
   }
@@ -121,7 +120,7 @@ export function TransactionForm({
       save={save}
       label={isPending ? "Save & confirm" : transaction ? "Save changes" : "Add transaction"}
       value={isPending ? "confirm" : undefined}
-      onCancel={() => router.back()}
+      onCancel={form.cancel}
       middle={
         <>
           {isPending && (
@@ -139,13 +138,12 @@ export function TransactionForm({
       button="px-5"
       className="space-y-4 max-w-lg"
     >
-      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Direction">
+      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Direction">
         {DIRECTIONS.map(({ value, label, icon, chosen }) => (
           <Button
             key={value}
             icon={icon}
-            role="radio"
-            aria-checked={direction === value}
+            aria-pressed={direction === value}
             onClick={() => set({ direction: value })}
             className={`btn justify-center border ${
               direction === value ? chosen : "border-border-strong text-muted hover:bg-surface-raised"

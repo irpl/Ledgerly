@@ -19,6 +19,8 @@ import {
 } from "@/lib/transactions";
 import type { TransactionInput, TransferInput } from "@/lib/validation";
 
+const ALREADY_CONFIRMED = "That transaction is already confirmed.";
+
 async function checkOwned(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -139,7 +141,7 @@ export async function confirmTransaction(userId: string, id: string, categoryId?
   return userTransaction(userId, async (tx) => {
     await checkOwned(tx, userId, { categoryId });
     const { status } = await requireTransaction(tx, userId, id);
-    if (status === "confirmed") throw new AppError("That transaction is already confirmed.", 409);
+    if (status === "confirmed") throw new AppError(ALREADY_CONFIRMED, 409);
     const updated = await tx.transaction.update({
       where: { id },
       data: { status: "confirmed", categoryId },
@@ -156,10 +158,14 @@ export async function confirmTransaction(userId: string, id: string, categoryId?
   });
 }
 
-/** Delete a transaction, or both legs when it is part of a transfer. Returns the rows removed. */
-export async function deleteTransaction(userId: string, id: string) {
+/**
+ * Delete a transaction, or both legs when it is part of a transfer. Returns the rows removed.
+ * With `pendingOnly` one that was confirmed meanwhile, say on another device, is kept.
+ */
+export async function deleteTransaction(userId: string, id: string, pendingOnly = false) {
   return userTransaction(userId, async (tx) => {
-    const { transferGroupId, rawEmailId, loanPayments } = await requireTransaction(tx, userId, id);
+    const { status, transferGroupId, rawEmailId, loanPayments } = await requireTransaction(tx, userId, id);
+    if (pendingOnly && status === "confirmed") throw new AppError(ALREADY_CONFIRMED, 409);
     const where = transferGroupId ? { transferGroupId } : { id };
     const rows = await tx.transaction.findMany({ where, select: { accountId: true } });
     // The foreign key removes the mirrored loan payments along with their source.

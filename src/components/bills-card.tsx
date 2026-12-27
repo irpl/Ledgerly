@@ -160,8 +160,11 @@ export function BillsCard({ bills, today }: { bills: BillDTO[]; today: string })
         )}
         <ul>
           {rows.map((row) => (
-            <li key={row.bill.budgetLineId} className="flex items-center gap-3 py-1.5">
-              <div className="min-w-0 flex-1">
+            <li
+              key={row.bill.budgetLineId}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5"
+            >
+              <div className="min-w-0 flex-1 basis-26">
                 <div className="truncate text-sm font-medium">{row.bill.name}</div>
                 <div className={`text-xs ${STATUS[row.status].text}`}>
                   {statusText(row, today)}
@@ -176,8 +179,8 @@ export function BillsCard({ bills, today }: { bills: BillDTO[]; today: string })
                   type="button"
                   onClick={() => mark(row, "POST")}
                   disabled={busy}
-                  className="btn-ghost px-2.5! py-1.5! text-xs whitespace-nowrap"
-                  aria-label={`Mark ${row.bill.name} paid for ${formatDueDate(row.date, today)}`}
+                  className="btn-ghost ml-auto px-2.5! py-1.5! text-xs whitespace-nowrap"
+                  aria-label={`Mark paid: ${row.bill.name}, ${formatDueDate(row.date, today)}`}
                 >
                   Mark paid
                 </button>
@@ -188,7 +191,7 @@ export function BillsCard({ bills, today }: { bills: BillDTO[]; today: string })
                   size={15}
                   onClick={() => mark(row, "DELETE")}
                   disabled={busy}
-                  className="btn-ghost p-2!"
+                  className="btn-ghost ml-auto p-2!"
                   aria-label={`Undo marking ${row.bill.name} paid`}
                   title="Undo mark paid"
                 />

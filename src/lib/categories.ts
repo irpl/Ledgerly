@@ -26,7 +26,7 @@ async function checkParent(userId: string, parentId: string | null | undefined, 
     where: { id: parentId, userId },
     select: { parentId: true },
   });
-  if (!parent) throw new AppError("Parent category not found");
+  if (!parent) throw new AppError("Parent category not found.");
   if (parent.parentId) throw new AppError("Pick a top-level category as the parent.");
   if (id && (await prisma.category.count({ where: { parentId: id } })) > 0) {
     throw new AppError("This category has subcategories, so it can't move under another one.");

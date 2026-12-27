@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/current-user";
 import { toTransactionDTO, transferDescription, TRANSACTION_INCLUDE } from "@/lib/transactions";
+import { editHref, returnPage } from "@/lib/transaction-shared";
 import { formatMoney, amountClass } from "@/lib/money";
 import { localDate } from "@/lib/dates";
 import { loadAccounts, loadCategories, loadVendors } from "@/lib/page-data";
@@ -12,6 +13,7 @@ import { DeleteTransactionButton } from "@/components/delete-transaction-button"
 import { Page, also } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Edit transaction" };
 
 const find = (id: string, userId: string) =>
   prisma.transaction.findFirst({ where: { id, account: { userId } }, include: TRANSACTION_INCLUDE });
@@ -19,7 +21,15 @@ const find = (id: string, userId: string) =>
 type Found = NonNullable<Awaited<ReturnType<typeof find>>>;
 
 /** A payment or interest charge a loan-linked budget line made, which follows its source transaction. */
-async function LoanPayment({ payment, userId }: { payment: Found; userId: string }) {
+async function LoanPayment({
+  payment,
+  userId,
+  returnTo,
+}: {
+  payment: Found;
+  userId: string;
+  returnTo: string;
+}) {
   const { account, occurredAt, description } = payment;
   const amount = Number(payment.amount);
   const source = await find(payment.loanSourceId!, userId);
@@ -43,7 +53,7 @@ async function LoanPayment({ payment, userId }: { payment: Found; userId: string
           came from: edit or delete that one to change it.
         </p>
         {source && (
-          <Link href={`/transactions/${source.id}/edit`} className="btn-ghost w-fit">
+          <Link href={editHref(source.id, returnTo)} className="btn-ghost w-fit">
             Open {source.account.name}
             {also(source.category?.name)} transaction
           </Link>
@@ -59,12 +69,12 @@ export default async function EditTransactionPage(props: {
 }) {
   const userId = await requireUserId();
   const { id } = await props.params;
-  // The list's own filters and page, so saving goes back to where the user was.
-  const { back } = await props.searchParams;
-  const returnTo = typeof back === "string" && back ? `/transactions?${back}` : "/transactions";
+  const returnTo = returnPage((await props.searchParams).back);
   const transaction = await find(id, userId);
   if (!transaction) notFound();
-  if (transaction.loanSourceId) return <LoanPayment payment={transaction} userId={userId} />;
+  if (transaction.loanSourceId) {
+    return <LoanPayment payment={transaction} userId={userId} returnTo={returnTo} />;
+  }
 
   const { transferGroupId } = transaction;
   const legs = transferGroupId

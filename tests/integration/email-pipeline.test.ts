@@ -1,6 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
 import { applyParserRules, reparseEmail } from "@/lib/email-parser";
+import { parse } from "@/lib/errors";
+import { updateTransaction } from "@/lib/ledger";
+import { transactionInput } from "@/lib/validation";
 
 const BODY_PATTERN = String.raw`(?<direction>debited|credited).*?(?<amount>[\d,]+\.\d{2}).*?at (?<merchant>.+?) on (?<date>\d{2}-\w{3}-\d{4})`;
 
@@ -100,6 +104,28 @@ describe("applyParserRules (spec §5.5 pipeline)", () => {
     };
     expect(await parsedCategory("HI-LO")).toBe(groceries);
     expect(await parsedCategory("ACME")).toBeNull();
+  });
+
+  it("cuts a very long merchant to what can be saved again", async () => {
+    const { id: accountId } = await makeAccount();
+    await prisma.parserRule.create({
+      data: {
+        userId: user.id,
+        name: "NCB",
+        senderMatch: "jncb.com",
+        bodyPattern: BODY_PATTERN,
+        accountId,
+        defaultDirection: "outflow",
+      },
+    });
+    // Random, so that Postgres can't shrink it to fit the vendor index.
+    const merchant = randomBytes(5_000).toString("hex");
+    const email = await makeEmail(`debited JMD 100.00 at ${merchant} on 01-Jan-2026`);
+    expect((await applyParserRules(email)).status).toBe("parsed");
+    const { id, vendor, description } = await prisma.transaction.findFirstOrThrow({ include: { vendor: true } });
+    expect(vendor?.name).toBe(merchant.slice(0, 200));
+    const again = parse(transactionInput.partial(), { vendorName: vendor?.name, description });
+    await updateTransaction(user.id, id, again);
   });
 
   it("signs credits positive from the direction group", async () => {

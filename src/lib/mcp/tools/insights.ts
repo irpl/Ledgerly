@@ -66,7 +66,7 @@ export const insightTools = [
     title: "Debts and credit cards",
     description:
       "Every credit card and loan with what is owed, available credit, loan terms and payoff progress, plus this " +
-      "calendar month's activity against the planned monthly amount. For cards, activity means purchases; for " +
+      "calendar month's activity against the planned monthly amount. For cards, activity means purchases less refunds; for " +
       "loans, payments received.",
     readOnly: true,
     inputSchema: z.object({}),

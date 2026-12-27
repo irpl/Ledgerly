@@ -4,6 +4,7 @@ import { TransferForm } from "@/components/transfer-form";
 import { Page } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "New transfer" };
 
 export default async function NewTransferPage(props: {
   searchParams: Promise<{ from?: string; to?: string }>;

@@ -1,13 +1,12 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
 import {
-  checkLoanLink,
   nextLoanLinkedFrom,
   startOfToday,
   syncLoanPayments,
 } from "@/lib/loan-links";
 import { recomputeBalances, updateAccount } from "@/lib/accounts";
-import { resyncLoanCategories, updateBudgetLine } from "@/lib/budget";
+import { createBudgetLine, resyncLoanCategories, updateBudgetLine } from "@/lib/budget";
 import { deleteTransaction } from "@/lib/ledger";
 
 const syncLoanPayment = (id: string) =>
@@ -273,12 +272,19 @@ describe("loan-linked budget lines", () => {
   it("requires a loan-linked line to own its category", async () => {
     const { user, checking, loan, category, line } = await setup();
     // A second line on the same category is refused, linked or not.
-    const check = (loanAccountId: string | null, id?: string) =>
-      checkLoanLink(user.id, { id, categoryId: category.id, loanAccountId });
-    await expect(check(null)).rejects.toThrow(/pays down a loan/);
-    await expect(check(loan.id)).rejects.toThrow(/already uses this category/);
+    const add = (loanAccountId: string | null) =>
+      createBudgetLine(user.id, {
+        name: "Fuel", categoryId: category.id, amount: 100n, frequency: "monthly",
+        paymentMethod: "cash", fundingAccountId: checking.id, loanAccountId, billMatch: null,
+      });
+    const shared = '"Fuel" and "Car loan payment" would both use the category "Car payment"';
+    await expect(add(null)).rejects.toThrow(shared);
+    await expect(add(loan.id)).rejects.toThrow(shared);
+    expect(await prisma.budgetLine.count()).toBe(1);
     // The line itself is fine, and only loan accounts can be linked.
-    await check(loan.id, line.id);
-    await expect(check(checking.id, line.id)).rejects.toThrow(/loan accounts/);
+    await updateBudgetLine(user.id, line.id, { loanAccountId: loan.id });
+    await expect(updateBudgetLine(user.id, line.id, { loanAccountId: checking.id })).rejects.toThrow(
+      /loan accounts/
+    );
   });
 });

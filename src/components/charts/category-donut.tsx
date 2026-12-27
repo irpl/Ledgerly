@@ -43,6 +43,8 @@ export function CategoryDonut({
               data={slices.map((s) => ({ name: s.name, value: minorToMajor(s.spent) }))}
               dataKey="value"
               nameKey="name"
+              // The chart around it already takes the keyboard's focus, and has a name.
+              rootTabIndex={-1}
               innerRadius="62%"
               outerRadius="95%"
               paddingAngle={1}
@@ -50,7 +52,7 @@ export function CategoryDonut({
               strokeWidth={2}
             >
               {slices.map((s) => (
-                <Cell key={s.name} fill={s.color} />
+                <Cell key={s.href ?? "other"} fill={s.color} />
               ))}
             </Pie>
             <Tooltip {...tooltip(currency)} />
@@ -60,7 +62,7 @@ export function CategoryDonut({
       {/* Direct labels: the CVD-relief channel — every slice named with its value. */}
       <ul className="w-full space-y-1.5 text-sm">
         {slices.map((s) => (
-          <li key={s.name} className="flex items-center justify-between gap-3">
+          <li key={s.href ?? "other"} className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-2 min-w-0">
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full"

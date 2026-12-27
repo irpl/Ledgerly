@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import type { AccountDTO } from "@/lib/account-shared";
 import { minorToMajor } from "@/lib/money";
@@ -35,7 +34,6 @@ export function TransferForm({
   /** Page to go to after saving. */
   returnTo?: string;
 }) {
-  const router = useRouter();
   // An account that can't be picked (archived, say) must not be sent unseen.
   const listed = (id?: string) => accounts.find((a) => a.id === id)?.id;
   const otherThan = (id?: string) => accounts.find((a) => a.id !== id)?.id ?? "";
@@ -77,7 +75,7 @@ export function TransferForm({
       form={form}
       save={save}
       label={transfer ? "Save changes" : "Transfer"}
-      onCancel={() => router.back()}
+      onCancel={form.cancel}
       button="px-5"
       className="space-y-4 max-w-lg"
     >

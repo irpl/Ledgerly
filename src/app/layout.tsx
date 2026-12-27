@@ -1,24 +1,30 @@
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
-import { Fira_Sans, Fira_Code } from "next/font/google";
+import localFont from "next/font/local";
 import { ServiceWorkerRegister } from "@/components/sw-register";
 import { THEMES, THEME_COOKIE, isThemeId, type ThemeId } from "@/lib/themes";
+import { APP_VERSION } from "@/lib/version";
 import "./globals.css";
 
-const firaSans = Fira_Sans({
+// Kept in the repo so a build doesn't need Google's servers.
+const firaSans = localFont({
   variable: "--font-fira-sans",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
+  src: [
+    { path: "./fonts/fira-sans-400.woff2", weight: "400" },
+    { path: "./fonts/fira-sans-500.woff2", weight: "500" },
+    { path: "./fonts/fira-sans-600.woff2", weight: "600" },
+    { path: "./fonts/fira-sans-700.woff2", weight: "700" },
+  ],
 });
 
-const firaCode = Fira_Code({
+const firaCode = localFont({
   variable: "--font-fira-code",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  src: "./fonts/fira-code.woff2",
+  weight: "300 700",
 });
 
 export const metadata: Metadata = {
-  title: "Ledgerly",
+  title: { default: "Ledgerly", template: "%s · Ledgerly" },
   description: "Personal finance tracker",
   appleWebApp: {
     capable: true,
@@ -51,7 +57,7 @@ export default async function RootLayout({
       className={`${firaSans.variable} ${firaCode.variable} h-full antialiased dark`}
     >
       <body className="min-h-full flex flex-col">
-        <ServiceWorkerRegister />
+        <ServiceWorkerRegister version={APP_VERSION} />
         {children}
       </body>
     </html>

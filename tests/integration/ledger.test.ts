@@ -21,7 +21,7 @@ import { createBudgetLine, deleteBudgetLine, updateBudgetLine } from "@/lib/budg
 import { getCategoryBudgetForPeriod, setPeriodBudgetOverride } from "@/lib/budget-history";
 import { updateProfile } from "@/lib/profile";
 import { updateAccount } from "@/lib/accounts";
-import { possibleDuplicates } from "@/lib/transactions";
+import { listVendors, possibleDuplicates } from "@/lib/transactions";
 
 let userId: string;
 beforeEach(async () => {
@@ -212,6 +212,16 @@ describe("transaction search", () => {
     expect(await count({ from: "not-a-date", status: "bogus" })).toBe(4);
   });
 
+  it("takes %, _ and \\ in the text as they are", async () => {
+    const { id } = await account("A");
+    await createTransaction(userId, entry(id, -1n, { vendorName: "a_b 5%", description: "x\\y" }));
+    await createTransaction(userId, entry(id, -1n, { vendorName: "axb 5", description: "xy" }));
+    for (const q of ["a_b", "%", "_", "\\", "X\\Y"]) {
+      expect(await prisma.transaction.count({ where: search({ q }) }), q).toBe(1);
+    }
+    expect(await listVendors(userId, " A_B ", 10)).toMatchObject([{ name: "a_b 5%" }]);
+  });
+
   it("totals each currency apart and never shows another user's rows", async () => {
     const stranger = (await createTestUser()).id;
     const theirs = await account("Theirs", "JMD", stranger);
@@ -253,8 +263,6 @@ describe("budget vs actual by currency", () => {
     expect(await budgetVsActual(userId, ...range, "USD")).toMatchObject([
       { budgeted: 2_000, spent: 1_599 },
     ]);
-    // Only the reporting currency is saved as the period's snapshot.
-    expect(await prisma.budgetPeriodActual.findMany()).toMatchObject([{ spent: 500_000n }]);
   });
 });
 

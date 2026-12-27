@@ -3,7 +3,9 @@
 // token can never reach another user's data.
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { prisma, resetDb, createTestUser } from "../helpers/db";
+import { nextLoanPayment } from "@/lib/account-shared";
 import { authenticateToken, createApiToken } from "@/lib/api-tokens";
+import { localDate, localISO } from "@/lib/dates";
 import { handleRpcMessage } from "@/lib/mcp/protocol";
 import type { ToolContext } from "@/lib/mcp/types";
 
@@ -122,9 +124,41 @@ describe("MCP tools: accounts and transactions", () => {
     expect(totals.out).toBeCloseTo(5412.5, 2);
     expect(totals.in).toBeCloseTo(1750, 2);
 
-    // The vendor memory learned from the description.
+    // The vendor memory learned from the description. An edit is not another purchase.
+    const { id: transactionId } = (
+      transactions.transactions as { id: string; amount: number }[]
+    ).find((t) => t.amount < 0)!;
+    await ok(ctx, "update_transaction", { transactionId, vendorName: "HI-LO", notes: "Milk" });
     const vendors = await ok(ctx, "list_vendors", { search: "hi" });
-    expect((vendors.vendors as { name: string }[])[0].name).toBe("Hi-Lo");
+    expect(vendors.vendors).toMatchObject([{ name: "Hi-Lo", usageCount: 1 }]);
+  });
+
+  it("gives dates as the app shows them", async () => {
+    const ctx = await contextFor();
+    const { account } = await ok(ctx, "create_account", {
+      name: "Car",
+      type: "loan",
+      openingBalance: -1000,
+      loan: {
+        kind: "auto",
+        originalPrincipal: 1000,
+        interestRate: 5,
+        termMonths: 12,
+        startDate: "2026-01-05",
+        monthlyPayment: 100,
+        nextPaymentDate: "2026-02-05",
+      },
+    });
+    const { id: accountId, loan } = account as { id: string; loan: object };
+    expect(loan).toMatchObject({
+      startDate: "2026-01-05",
+      nextPaymentDate: nextLoanPayment("2026-02-05", localDate()),
+    });
+    // 8:15 pm on 30 November in Jamaica.
+    const occurredAt = "2026-12-01T01:15:00Z";
+    const paid = { accountId, amount: 100, direction: "in", occurredAt };
+    const { transaction } = await ok(ctx, "create_transaction", paid);
+    expect(transaction).toMatchObject({ occurredAt: localISO(occurredAt) });
   });
 
   it("edits and deletes a transaction, recomputing both accounts", async () => {

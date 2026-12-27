@@ -48,6 +48,17 @@ describe("parseEmailDate", () => {
     expect(parseEmailDate("45/25/2026")).toBeNull();
   });
 
+  it.each([
+    "02-07-2026", "02.07.2026", "02/07/26", "2-7-26", "02/07/2026 14:35", "02-Jul-26", "2 Jul 26",
+    "02JUL2026", "July 2, 2026", "2026/07/02",
+  ])("reads %s as 2 July 2026", (raw) => {
+    expect(parseEmailDate(raw)).toEqual(new Date(2026, 6, 2));
+  });
+
+  it.each(["07/02", "2 Jul", "Jul 2 14:35"])("doesn't make up a year for %s", (raw) => {
+    expect(parseEmailDate(raw)).toBeNull();
+  });
+
   it("keeps the moment when a timestamp gives one", () => {
     expect(parseEmailDate("2026-07-03T02:30:00Z")).toEqual(new Date("2026-07-03T02:30:00Z"));
     expect(parseEmailDate("2026-07-03t02:30:00z")).toEqual(new Date("2026-07-03T02:30:00Z"));
@@ -74,6 +85,12 @@ describe("htmlToText", () => {
     const started = Date.now();
     for (const text of ["<style", "<", "<script>", "<a "]) htmlToText(text.repeat(100_000));
     expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("decodes numbered entities, and each only once", () => {
+    expect(htmlToText("&#36;500.00&#160;&#x2013;&nbsp;at&#160; JOE&#39;S &apos;R&apos; &amp;lt; US")).toBe(
+      "$500.00 – at JOE'S 'R' &lt; US"
+    );
   });
 
   it("strips tags, scripts, styles and decodes entities", () => {

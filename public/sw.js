@@ -1,6 +1,8 @@
 /* App-shell service worker: cache static assets, network-first navigation
-   with an offline fallback. Data always needs the network. */
-const VERSION = "v1";
+   with an offline fallback. Data always needs the network.
+   A new version starts once every tab of the app is closed. Don't force it with skipWaiting:
+   the old one works just as well, and a page load caught in the switch hung in browser tests. */
+const VERSION = new URL(self.location).searchParams.get("v");
 const SHELL_CACHE = `shell-${VERSION}`;
 const STATIC_CACHE = `static-${VERSION}`;
 const OFFLINE_URL = "/offline";
@@ -17,7 +19,6 @@ self.addEventListener("install", (event) => {
           "/manifest.webmanifest",
         ])
       )
-      .then(() => self.skipWaiting())
   );
 });
 

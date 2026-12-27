@@ -83,7 +83,12 @@ function NavRow({
 }) {
   const active = isActive(usePathname(), href);
   return (
-    <Link href={href} onClick={onClick} className={active ? `${ROW} bg-primary/20 text-secondary` : IDLE_ROW}>
+    <Link
+      href={href}
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={active ? `${ROW} bg-primary/20 text-secondary` : IDLE_ROW}
+    >
       <Icon size={18} aria-hidden />
       {label}
       <Badge badge={badge} className="ml-auto" />
@@ -99,6 +104,7 @@ function SignOutButton() {
   const leave = () =>
     attempt(async () => {
       await signOut({ redirect: false });
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- see above
       window.location.assign("/login");
       return { data: true, error: null };
     });
@@ -111,7 +117,10 @@ function SignOutButton() {
 
 export function SidebarNav({ version, badges }: NavProps) {
   return (
-    <aside className="hidden md:flex md:flex-col w-56 shrink-0 border-r border-border-subtle p-4 gap-1 h-dvh sticky top-0 self-start overflow-y-auto">
+    <nav
+      aria-label="Main"
+      className="hidden md:flex md:flex-col w-56 shrink-0 border-r border-border-subtle p-4 gap-1 h-dvh sticky top-0 self-start overflow-y-auto"
+    >
       <div className="mb-4 px-2">
         <div className="font-bold text-lg leading-tight tracking-tight">Ledgerly</div>
         <div className="text-xs text-muted amount">v{version}</div>
@@ -127,7 +136,7 @@ export function SidebarNav({ version, badges }: NavProps) {
         <NavRow item={SETTINGS} />
         <SignOutButton />
       </div>
-    </aside>
+    </nav>
   );
 }
 
@@ -191,9 +200,17 @@ export function BottomNav({ version, badges }: NavProps) {
     <>
       {moreOpen && <MoreSheet version={version} onClose={() => setMoreOpen(false)} />}
 
-      <nav className="md:hidden fixed bottom-0 inset-x-0 border-t border-border-subtle bg-background/90 backdrop-blur flex z-40">
+      <nav
+        aria-label="Main"
+        className="md:hidden fixed bottom-0 inset-x-0 border-t border-border-subtle bg-background/90 backdrop-blur flex z-40"
+      >
         {BOTTOM_ITEMS.map(({ href, label, Icon }) => (
-          <Link key={href} href={href} className={`${TAB} ${color(isActive(pathname, href))}`}>
+          <Link
+            key={href}
+            href={href}
+            aria-current={isActive(pathname, href) ? "page" : undefined}
+            className={`${TAB} ${color(isActive(pathname, href))}`}
+          >
             <Icon size={20} aria-hidden />
             <Badge badge={badges[href]} className="absolute top-1 left-1/2 ml-1.5" />
             {label}
@@ -201,7 +218,11 @@ export function BottomNav({ version, badges }: NavProps) {
         ))}
         <button
           type="button"
-          onClick={() => setMoreOpen(true)}
+          onClick={(e) => {
+            // Safari doesn't focus a tapped button, so closing the sheet would have no way back.
+            e.currentTarget.focus();
+            setMoreOpen(true);
+          }}
           aria-expanded={moreOpen}
           aria-haspopup="dialog"
           className={`${TAB} focus-ring ${color(moreActive)}`}

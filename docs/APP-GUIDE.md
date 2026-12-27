@@ -48,20 +48,20 @@ These conventions run through every screen and every table.
 
 | Layer | Technology | Notes |
 |---|---|---|
-| Framework | **Next.js 16.2.10** (App Router, RSC) | `next dev` / `next build` / `next start` |
+| Framework | **Next.js 16.5.3** (App Router, RSC) | `next dev` / `next build` / `next start` |
 | UI runtime | **React 19.2.4** | Server + client components |
 | Language | **TypeScript 5** | `strict`, path alias `@/* → src/*` |
-| Auth | **NextAuth v5** (`next-auth@5.0.0-beta.31`) | Credentials provider, JWT sessions |
+| Auth | **NextAuth v5** (`next-auth@5.0.0-beta.32`) | Credentials provider, JWT sessions |
 | Password hashing | **bcryptjs 3** | Cost factor 12 |
-| ORM | **Prisma 7.8** | Client generated to `src/generated/prisma` |
-| DB driver | **@prisma/adapter-pg 7.8** (`PrismaPg` over `pg`) | Postgres driver adapter |
+| ORM | **Prisma 7.10** | Client generated to `src/generated/prisma` |
+| DB driver | **@prisma/adapter-pg 7.10** (`PrismaPg` over `pg`) | Postgres driver adapter |
 | Database | **PostgreSQL** | Prod: Coolify Postgres; dev: `prisma dev` (PGlite) |
 | Validation | **Zod 4** | All input schemas in `src/lib/validation.ts` |
 | Charts | **Recharts 3** | Donut, income/expense bars, running-balance area |
 | Icons | **lucide-react 1** | Icons-only rule (no emoji in UI chrome) |
 | Styling | **Tailwind CSS v4** (CSS-first, `@utility` tokens) | Dark-only OLED theme |
 | Email parsing | **postal-mime 2** | Server-side raw-MIME decode |
-| Fonts | **Fira Sans** (body) / **Fira Code** (amounts) | via `next/font/google` |
+| Fonts | **Fira Sans** (body) / **Fira Code** (amounts) | files in `src/app/fonts`, via `next/font/local` |
 | Icon gen | **sharp 0.35** | `scripts/generate-icons.mjs` (manual) |
 | Testing | **Vitest 4** | Unit + integration + live webhook |
 | Seed runner | **tsx 4** | `tsx prisma/seed.ts` |
@@ -116,7 +116,7 @@ The full list of fields is in `prisma/schema.prisma`. What each table is for:
 | `BudgetLineSplit` | One account's share of every payment on a line that pays down a loan |
 | `BudgetLineRevision` | Each line as it was from a given period on, so past months keep their budget; `scheduled` ones are still to come |
 | `BillMark` | Due dates ticked off by hand |
-| `BudgetPeriodActual` | A snapshot per category and period, plus any manual override of a past budget |
+| `BudgetPeriodActual` | A past period's budget for a category, set by hand |
 | `IncomePlan` | Planned monthly income |
 | `RawEmail`, `ParserRule` | Bank-alert emails as received; the rules that read them |
 | `FxRate` | Rates for estimating a bank alert in another currency; nothing fills it in yet, so rows go in by hand |
@@ -264,7 +264,7 @@ Available, Budget, Spent, Remaining**, plus a **Pay** action per row.
 - **Budget** = card's `monthlyBudget`; for loans the loan's `monthlyBudget`,
   falling back to the scheduled `monthlyPayment`.
 - **Spent (this calendar month, shown positive):** for **cards** = purchases
-  (negative, non-transfer confirmed txns); for **loans** = payments received
+  less refunds (confirmed, transfers left out); for **loans** = payments received
   (positive confirmed txns).
 - **Remaining** = `budget − spent`.
 
@@ -278,7 +278,7 @@ Budget period) anchors the period. `1` = calendar months, the default and the
 historical behaviour. Day 25 gives 25 Jul – 24 Aug, and so on. Anchors are
 clamped in short months (31 → 28 in February), which keeps consecutive periods
 gapless and non-overlapping. A period is still labelled `YYYY-MM` — the calendar
-month its **start** falls in — so `BudgetPeriodActual` snapshots and the
+month its **start** falls in — so saved budgets and the
 `?month=` URL are unchanged. Helpers live in `src/lib/period.ts`
 (`resolveBudgetPeriod`, `parseBudgetPeriodLabel`, `shiftBudgetPeriod`,
 `formatBudgetPeriod`). The dashboard's This month / Last month presets still
@@ -291,12 +291,14 @@ listed under the table with a link to sort it.
 **Refunds:** money in under an expense category (a refund, a friend paying their share)
 lowers that category's spending everywhere and is not income.
 
-**Budget vs actual:** a period navigator (`?month=YYYY-MM`, up to 12 periods ahead; the literal date range is shown underneath when the anchor day
-isn't 1) with one meter per category — `spent of budgeted`, with an explicit
-"over by {amount}" label (accessible; never color-only). Computing this also
-**persists** a `BudgetPeriodActual` snapshot. A past period keeps the budget it had
-at the time; the pencil adjusts one category for that period, and the reset button
-puts the saved figure back. A category set to 0 stays listed as "no budget".
+**Budget vs actual:** a period navigator (`?month=YYYY-MM`, up to 12 periods ahead; the
+literal date range is shown underneath when the anchor day isn't 1) with one meter per
+category — `spent of budgeted`, with an explicit "over by {amount}" label (accessible;
+never color-only). It is worked out on every read and never stored, so the page and the
+CSV export agree. A past period keeps the budget it had at the time; the pencil adjusts
+one category for that period, and the reset button puts the saved figure back. Adjusted
+to 0 means a budget of 0, so any spending is over it; "no budget" is spending in a
+category without a budget line.
 
 **Budget lines (CRUD):** Name, Category (expense/both), Amount, **Frequency**,
 **Paid by** (Cash/Credit), **Funding account**, and optionally **Pays down loan**
@@ -377,11 +379,12 @@ message — all client-side, before you save.
 - **Service worker** (`public/sw.js`): registered **in production only**.
   Network-first for navigations with an `/offline` fallback; cache-first for
   `/_next/static/` and `/icons/`; **never caches `/api/`** — data always needs
-  the network.
+  the network. Its caches are named after the app version, so a release replaces them,
+  once every tab of the app has been closed.
 - **Install:** Android Chrome → "Install app"; iOS Safari → Share → "Add to Home
   Screen". Launches standalone.
 - **Offline page** (`/offline`): "You're offline — Ledgerly needs a
-  connection to load your data."
+  connection to load your data", with a "Try again" link to the page that failed.
 
 ---
 
@@ -400,16 +403,15 @@ message — all client-side, before you save.
 - **Surplus / deficit**: planned income − reporting-currency (JMD) planned
   expenses. (Non-JMD budget lines show as their own currency card but don't fold
   into this figure — a known limitation.)
-- **Liability "spent this month"**: cards = |Σ negative confirmed non-transfer
-  txns| this month; loans = Σ positive confirmed txns this month. `remaining =
+- **Liability "spent this month"**: cards = confirmed non-transfer purchases less
+  refunds this month; loans = Σ positive confirmed txns this month. `remaining =
   budget − spent`.
 - **Period ranges** (`resolvePeriod`): half-open `[start, end)`. This-month =
   1st this month → 1st next month (6 chart months); last-month adjacency;
   this-year = Jan 1 → Jan 1 next year (12 chart months). Junk → this-month.
 - **Dashboard rollups** (`analytics.ts`): all filtered to `status = 'confirmed'`
   **and `transferGroupId = null`** (transfers excluded), grouped by account
-  currency. `budgetVsActual` additionally **persists** a `BudgetPeriodActual`
-  row per category.
+  currency.
 - **Vendor memory** (`upsertVendor`): normalize lowercase, upsert by
   `nameNormalized`; on hit bump `usageCount`/`lastUsedAt` and update
   `defaultCategoryId` only if a category was supplied; blank name → no vendor.
@@ -500,8 +502,8 @@ a `pending_review` **Transaction** → **Review** page → you confirm.
 
 **Helpers:** `parseRawMime` (postal-mime; decodes multipart/quoted-printable/
 base64, strips envelope headers), `htmlToText`, `parseAmount` (first number
-→ minor), `parseEmailDate` (dd-MMM-yyyy, ISO, dd/mm/yyyy **day-first** unless that
-isn't a date),
+→ minor), `parseEmailDate` (dd-MMM-yyyy, ISO, dd/mm/yyyy, dd-mm-yyyy or dd.mm.yy,
+**day-first** unless that isn't a date; with no year, the email's own date is used),
 `parseDirection` (keyword match: debit/purchase/withdrawal → out;
 credit/deposit/refund → in).
 
@@ -534,8 +536,8 @@ the secret via `?key=` because they can't send custom headers.
 
 ## 10. Local development
 
-Docker Desktop's WSL bootstrap is broken on the dev machine, so **use the Prisma
-Postgres local server, not Docker**:
+**Use the Prisma Postgres local server, not Docker** (`docker-compose.yml` is the
+alternative, once Docker Desktop is started):
 
 ```bash
 npx prisma dev --detach          # starts the local DB (PGlite); ports vary per run

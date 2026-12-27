@@ -1,4 +1,5 @@
 export const dynamic = "force-static";
+export const metadata = { title: "Offline" };
 
 export default function OfflinePage() {
   return (
@@ -7,6 +8,10 @@ export default function OfflinePage() {
       <p className="text-muted max-w-sm">
         Ledgerly needs a connection to load your data. Reconnect and try again.
       </p>
+      {/* The service worker shows this page at the address that failed to load. */}
+      <a href="" className="btn-primary">
+        Try again
+      </a>
     </main>
   );
 }

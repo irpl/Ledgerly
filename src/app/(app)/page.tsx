@@ -25,6 +25,7 @@ import { CategoryDonut } from "@/components/charts/category-donut";
 import { Meter, NoAccounts, Page, Section, Stat } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Dashboard" };
 
 const money = (minor: number, opts?: { sign?: boolean; code?: boolean }) =>
   formatMoney(minor, REPORTING_CURRENCY, opts);
@@ -119,6 +120,7 @@ export default async function DashboardPage(props: {
               <Link
                 key={p}
                 href={p === "this-month" ? "/" : `/?period=${p}`}
+                aria-current={period.preset === p ? "true" : undefined}
                 className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors duration-200 ${
                   period.preset === p
                     ? "border-secondary text-secondary bg-primary/20"

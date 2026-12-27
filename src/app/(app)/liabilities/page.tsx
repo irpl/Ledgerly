@@ -9,9 +9,10 @@ import {
 } from "@/lib/account-shared";
 import { localDate } from "@/lib/dates";
 import { formatMoney, amountClass } from "@/lib/money";
-import { Page, Table, also } from "@/components/ui";
+import { Page, Table } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Loans & credit" };
 
 const FIGURES = ["Limit", "Balance", "Available", "Budget", "Spent", "Remaining"];
 
@@ -20,11 +21,12 @@ function summary(account: AccountDTO): string {
   if (account.type !== "loan") return `Credit card · ${account.currency}`;
   const { loanDetails: loan } = account;
   const payoff = payoffProgress(account);
-  return (
-    (payoff !== null ? `${Math.round(payoff * 100)}% paid off` : "") +
-    also(loan && `${loan.interestRate}%`) +
-    also(loan?.nextPaymentDate && `next ${nextLoanPayment(loan.nextPaymentDate, localDate())}`)
-  );
+  const parts = [
+    payoff !== null && `${Math.round(payoff * 100)}% paid off`,
+    loan && `${loan.interestRate}%`,
+    loan?.nextPaymentDate && `next ${nextLoanPayment(loan.nextPaymentDate, localDate())}`,
+  ];
+  return parts.filter(Boolean).join(" · ");
 }
 
 export default async function LiabilitiesPage() {
@@ -85,9 +87,10 @@ export default async function LiabilitiesPage() {
       )}
 
       <p className="text-xs text-muted max-w-2xl">
-        Spent counts this calendar month: purchases for cards, payments received for
-        loans. Remaining = budget − spent. Loan payments are recorded as transfers and
-        reduce the remaining principal in full, unless the budget line splits them and charges interest.
+        Spent counts this calendar month: purchases less refunds for cards, payments
+        received for loans. Remaining = budget − spent. Loan payments are recorded as
+        transfers and reduce the remaining principal in full, unless the budget line
+        splits them and charges interest.
       </p>
     </Page>
   );

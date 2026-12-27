@@ -5,6 +5,7 @@ import { TransactionForm } from "@/components/transaction-form";
 import { Page } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Add transaction" };
 
 /** What a bank alert waiting in Review says about its transaction. */
 async function readAlert(userId: string, id: string, accounts: { id: string; name: string }[]) {
@@ -18,7 +19,8 @@ async function readAlert(userId: string, id: string, accounts: { id: string; nam
   return {
     id,
     occurredAt: email.receivedAt.toISOString(),
-    description: email.subject,
+    // As long as a description may be.
+    description: email.subject.slice(0, 500),
     notes: null,
     accountId: account?.id,
     direction: /deposit|credited|received/.test(text) ? ("in" as const) : ("out" as const),

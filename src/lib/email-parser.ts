@@ -37,6 +37,10 @@ export async function parseRawMime(raw: string): Promise<ParsedMime> {
   };
 }
 
+const ENTITIES: Record<string, string> = {
+  nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
+};
+
 /**
  * Crude HTML → text for alert emails that arrive without a text part. Anyone can
  * send one, so no pattern here may rescan the rest of the text from every "<".
@@ -47,13 +51,11 @@ export function htmlToText(html: string): string {
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
     .replace(/<[^<>]+>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/[ \t]+/g, " ")
+    // In one pass, so that "&amp;lt;" stays the text "&lt;".
+    .replace(/&(?:#(\d{1,6})|#x([\da-f]{1,5})|(nbsp|amp|lt|gt|quot|apos));/gi, (_, dec, hex, name) =>
+      name ? ENTITIES[name.toLowerCase()] : String.fromCodePoint(dec ? Number(dec) : parseInt(hex, 16))
+    )
+    .replace(/[ \t\u00a0]+/g, " ")
     .replace(/\n\s+/g, "\n")
     .trim();
 }
@@ -85,10 +87,16 @@ export function parseEmailDate(raw: string): Date | null {
   // yyyy-mm-dd; one with a time ("…T02:30Z") is an exact moment and is read as such below.
   m = /^(\d{4})-(\d{2})-(\d{2})(?!T\d)/i.exec(trimmed);
   if (m) return calendarDay(m[1], m[2], m[3]);
-  // dd/mm/yyyy (day-first — JM convention), or mm/dd/yyyy when it can only be that
-  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(trimmed);
-  if (m) return calendarDay(m[3], m[2], m[1]) ?? calendarDay(m[3], m[1], m[2]);
-  return instant.safeParse(trimmed).data ?? null;
+  // dd/mm/yyyy (day-first — JM convention), or mm/dd/yyyy when it can only be that.
+  // Also dd-mm-yyyy, dd.mm.yyyy and dd/mm/yy.
+  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|[2-9]\d)(?!\d)/.exec(trimmed);
+  if (m) {
+    const year = m[3].padStart(4, "20");
+    return calendarDay(year, m[2], m[1]) ?? calendarDay(year, m[1], m[2]);
+  }
+  // Date.parse puts a date without a year in 2001.
+  const date = instant.safeParse(trimmed).data;
+  return date && date.getFullYear() !== 2001 ? date : null;
 }
 
 const OUTFLOW = /\b(debit|purchase|withdr|spen[dt])|\b(dr|out|outflow|outgoing)\b/i;
@@ -173,7 +181,8 @@ function extract(
     direction:
       parseDirection(match.groups.direction) ?? (rule.defaultDirection as "outflow" | "inflow"),
     occurredAt: (match.groups.date ? parseEmailDate(match.groups.date) : null) ?? email.receivedAt,
-    merchant: match.groups.merchant?.trim() || null,
+    // Cut to what the transaction form accepts, or it couldn't be saved again.
+    merchant: match.groups.merchant?.trim().slice(0, 200) || null,
   };
 }
 
@@ -267,7 +276,7 @@ export async function applyParserRules(email: RawEmail): Promise<ParseOutcome> {
           occurredAt,
           vendorId,
           categoryId,
-          description: merchant ?? email.subject,
+          description: merchant ?? email.subject.slice(0, 500),
           notes,
           source: "email",
           status: "pending_review",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { Field, TextArea } from "@/components/fields";
+import { DATE, Field, TextArea } from "@/components/fields";
 import type { useForm } from "@/components/use-form";
 import { localDate, localInputsToISO, localTime } from "@/lib/dates";
 
@@ -36,7 +36,7 @@ export function DateTimeFields({ bind }: Bind) {
   const inBrowser = useSyncExternalStore(never, () => true, () => false);
   return (
     <div key={String(inBrowser)} className="grid grid-cols-2 gap-4">
-      <Field label="Date" type="date" required suppressHydrationWarning {...bind("date")} />
+      <Field label="Date" {...DATE} required suppressHydrationWarning {...bind("date")} />
       <Field label="Time" type="time" required suppressHydrationWarning {...bind("time")} />
     </div>
   );

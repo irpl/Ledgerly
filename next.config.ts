@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Nothing uses next/image, so its public resizing endpoint is closed (404).
+  images: { unoptimized: true },
   async headers() {
     return [
       {

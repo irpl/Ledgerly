@@ -99,6 +99,12 @@ describe("bill reminders", () => {
     expect((await electricity(user.id, "2026-11-23")).due).toEqual([]);
   });
 
+  it("matches text with a backslash in it", async () => {
+    const { user, checking } = await setup({ billMatch: "JPS\\BILL" });
+    await pay(checking.id, "2026-11-20", { description: "jps\\bill 123" });
+    expect((await electricity(user.id, "2026-11-23")).due).toEqual([]);
+  });
+
   it("ignores income, transfers, other payees and other users' payments", async () => {
     const { user, checking, jps } = await setup();
     await pay(checking.id, "2026-11-20", { vendorId: jps.id, amount: 1_150_000n }); // a refund

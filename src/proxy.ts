@@ -4,7 +4,9 @@ import { SIGNED_OUT } from "@/lib/send";
 
 const { auth } = NextAuth(authConfig);
 
-export default auth((req) => {
+const guard = auth((req) => {
+  // Postgres refuses a NUL character, so an address with one leads nowhere.
+  if (req.nextUrl.href.includes("%00")) return new Response("Bad request", { status: 400 });
   const isLoggedIn = !!req.auth;
   const isLoginPage = req.nextUrl.pathname.startsWith("/login");
 
@@ -22,6 +24,16 @@ export default auth((req) => {
     return Response.redirect(new URL("/", req.nextUrl));
   }
 });
+
+/**
+ * Auth.js renews the session cookie on every answer. Only a page load may keep it: a prefetch
+ * answered after signing out, or after a password change, would put the old cookie back.
+ */
+export default async function proxy(...args: Parameters<typeof guard>) {
+  const res = await guard(...args);
+  if (args[0].headers.get("sec-fetch-mode") !== "navigate") res?.headers.delete("set-cookie");
+  return res;
+}
 
 export const config = {
   // Protect everything except auth routes, the inbound-email webhook

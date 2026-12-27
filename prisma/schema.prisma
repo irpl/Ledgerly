@@ -354,6 +354,9 @@ model BudgetLineRevision {
   @@index([userId, effectivePeriod])
 }
 
+// A past period's budget for a category, set by hand (`budgetOverride`). Budget vs actual
+// itself is worked out on every read: `budgeted` and `spent` date from when it was also
+// saved here, and nothing reads them.
 model BudgetPeriodActual {
   id             String   @id @default(cuid())
   periodLabel    String // e.g. "2025-06"
@@ -361,8 +364,7 @@ model BudgetPeriodActual {
   category       Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   budgeted       BigInt
   spent          BigInt
-  // Optional manual override for a past period's budgeted amount (minor units).
-  // Null means `budgeted` is computed from BudgetLineRevision as of `periodLabel`.
+  // Minor units. Null: the budget comes from BudgetLineRevision as of `periodLabel`.
   budgetOverride BigInt?
 
   @@unique([periodLabel, categoryId])

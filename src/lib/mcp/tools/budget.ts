@@ -213,8 +213,6 @@ export const budgetTools = [
       "Periods follow the user's own anchor day (Settings → Budget period), so they are not always calendar months " +
       "— the returned range says exactly what was measured. Only confirmed, non-transfer expenses count as actual, less any " +
       "refunds in the same category.",
-    // Asking also saves the period's BudgetPeriodActual snapshot, as opening
-    // /budget does. That is derived data, so the tool still counts as read-only.
     readOnly: true,
     inputSchema: z.object({
       period: z

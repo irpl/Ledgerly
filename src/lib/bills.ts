@@ -7,6 +7,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { AppError, found } from "@/lib/errors";
 import { localDate } from "@/lib/dates";
+import { containsText } from "@/lib/transaction-search";
 import type { FrequencyValue } from "@/lib/budget-shared";
 import {
   billSchedule,
@@ -40,7 +41,7 @@ export const getBills = cache(async (userId: string, todayISO: string) => {
   const earliest = Math.min(
     ...lines.map((l) => occurrence(firstDay(l), l.frequency, -1) - maxPeriodDays(l.frequency))
   );
-  const containsAny = matches.map((m) => ({ contains: m, mode: "insensitive" as const }));
+  const containsAny = matches.map(containsText);
   // Looked up on their own: as a join in the query below they make it twice as slow.
   const vendors = await prisma.vendor.findMany({
     where: { userId, OR: containsAny.map((name) => ({ name })) },

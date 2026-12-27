@@ -81,15 +81,19 @@ export async function resyncLoanCategories(
   await recomputeBalances(tx, await syncLoanPayments(tx, where));
 }
 
+/** Check what a line is to point at. `checkLoanLink` checks the rest once it is saved. */
 async function checkLine(
   tx: Prisma.TransactionClient,
   userId: string,
-  { categoryId, fundingAccountId, loanSplits }: Partial<BudgetLineInput>,
-  line: { id?: string; categoryId: string; loanAccountId: string | null; fundingAccountId: string }
+  { categoryId, fundingAccountId, loanAccountId, loanSplits }: Partial<BudgetLineInput>,
+  line: { loanAccountId: string | null; fundingAccountId: string }
 ) {
   if (categoryId) await requireCategory(userId, categoryId, tx);
   if (fundingAccountId) await requireAccount(userId, fundingAccountId, tx);
-  await checkLoanLink(userId, line, tx);
+  if (loanAccountId) {
+    const loan = { id: loanAccountId, userId, type: "loan" as const };
+    if (!(await tx.account.count({ where: loan }))) throw new AppError("Pick one of your loan accounts.");
+  }
   if (loanSplits?.length) await checkLoanSplits(userId, line, loanSplits, tx);
 }
 
@@ -112,6 +116,7 @@ export async function createBudgetLine(userId: string, input: BudgetLineInput) {
     });
     await recordBudgetLineRevision(tx, line);
     if (effectivePeriod) await scheduleBudgetLineChange(tx, line, { active: true }, effectivePeriod);
+    await checkLoanLink(tx, userId, line.id);
     if (loanAccountId) await resyncLoanCategories(tx, userId, [line.categoryId]);
     return line;
   });
@@ -131,13 +136,14 @@ export async function updateBudgetLine(
     const existing = await requireBudgetLine(tx, userId, id);
     const next = { ...existing, ...data };
     const { categoryId, amount, frequency, fundingAccountId, loanAccountId = null } = next;
-    await checkLine(tx, userId, input, { id, categoryId, loanAccountId, fundingAccountId });
+    await checkLine(tx, userId, input, { loanAccountId, fundingAccountId });
     if (effectivePeriod) {
       const { loanAccountId: loan, dueDate, billMatch, ...changes } = data;
       if ([loan, dueDate, billMatch, countPast, loanSplits].some((value) => value !== undefined)) {
         throw new AppError("Loan and bill settings can only be changed from now.");
       }
       await scheduleBudgetLineChange(tx, existing, changes, effectivePeriod);
+      await checkLoanLink(tx, userId, id);
       return tx.budgetLine.findUniqueOrThrow({ where: { id }, include: BUDGET_LINE_INCLUDE });
     }
     // A line moved to another loan loses the old loan's split.
@@ -155,6 +161,7 @@ export async function updateBudgetLine(
     });
     await recordBudgetLineRevision(tx, line);
     await carryForward(tx, id, "", lineState(existing), lineState(line));
+    await checkLoanLink(tx, userId, id);
     if (existing.loanAccountId || loanAccountId) {
       await resyncLoanCategories(tx, userId, [existing.categoryId, categoryId]);
     }

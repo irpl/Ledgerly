@@ -16,6 +16,7 @@ import { resolvePeriod } from "@/lib/period";
 import { requireUserId } from "@/lib/current-user";
 import { loadAccounts, spendingQuery } from "@/lib/page-data";
 import { toTransactionDTO, TRANSACTION_INCLUDE } from "@/lib/transactions";
+import { editHref } from "@/lib/transaction-shared";
 import { ArchiveButton } from "@/components/archive-button";
 import { RunningBalanceChart } from "@/components/charts/running-balance-chart";
 import { IncomeExpenseChart } from "@/components/charts/income-expense-chart";
@@ -23,6 +24,7 @@ import { CategoryDonut } from "@/components/charts/category-donut";
 import { Section, Stat, Tag, TransactionLink, also } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Account" };
 
 const FIGURE = "text-2xl font-bold tabular-nums";
 
@@ -156,11 +158,7 @@ export default async function AccountDetailPage(props: { params: Promise<{ id: s
         ) : (
           <ul className="list-card">
             {transactions.map(toTransactionDTO).map((t) => (
-              <TransactionLink
-                key={t.id}
-                t={t}
-                href={`/transactions/${t.id}/edit?back=${encodeURIComponent(`account=${id}`)}`}
-              >
+              <TransactionLink key={t.id} t={t} href={editHref(t.id, `/transactions?account=${id}`)}>
                 {localDate(t.occurredAt)}
                 {also(t.categoryName)}
                 {t.status === "pending_review" && (

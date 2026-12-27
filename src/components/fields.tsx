@@ -1,4 +1,14 @@
-import { useId, type ComponentProps, type ElementType, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  type ChangeEvent,
+  type ComponentProps,
+  type ElementType,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 type FieldProps<Tag extends "input" | "select" | "textarea"> = ComponentProps<Tag> & {
   label: ReactNode;
@@ -8,6 +18,9 @@ type FieldProps<Tag extends "input" | "select" | "textarea"> = ComponentProps<Ta
   /** Goes under the field. */
   hint?: ReactNode;
 };
+
+/** A text field shows its value without line breaks. */
+const oneLine = (text: unknown) => String(text).replace(/[\r\n]/g, "");
 
 /** A label with its input, or another control named by `as`. */
 export function Field({
@@ -21,12 +34,22 @@ export function Field({
   ...rest
 }: FieldProps<"input"> & { as?: ElementType }) {
   const autoId = useId();
+  const control = useRef<HTMLInputElement>(null);
+  // What was typed, or filled in by a password manager, before this script ran is on the page
+  // but not in `value`. Without this it would be lost, or an old value saved under it.
+  const takeOver = useEffectEvent(() => {
+    const field = control.current!;
+    if (rest.value !== undefined && oneLine(field.value) !== oneLine(rest.value)) {
+      rest.onChange?.({ target: field } as ChangeEvent<HTMLInputElement>);
+    }
+  });
+  useEffect(() => takeOver(), []);
   return (
     <div className={box}>
       <label htmlFor={id ?? autoId} className={`label ${labelClass}`}>
         {label}
       </label>
-      <Control id={id ?? autoId} className={`input ${className}`} {...rest} />
+      <Control ref={control} id={id ?? autoId} className={`input ${className}`} {...rest} />
       {hint}
     </div>
   );
@@ -45,14 +68,18 @@ export const options = (list: readonly Option[]) =>
     </option>
   ));
 
-/** `children` are extra options before the list, such as "none". */
+/**
+ * `children` are extra options before the list, such as "none". Each browser pads a select its own
+ * way, so it gets the height of a text field (h-10.5) and no padding above or below.
+ */
 export function SelectField({
   list = [],
   children,
+  className = "",
   ...props
 }: FieldProps<"select"> & { list?: readonly Option[] }) {
   return (
-    <Field {...(props as FieldProps<"input">)} as="select">
+    <Field {...(props as FieldProps<"input">)} as="select" className={`h-10.5 py-0! ${className}`}>
       {children}
       {options(list)}
     </Field>
@@ -94,6 +121,9 @@ export const labelOptions = <K extends string>(keys: readonly K[], labels: Recor
 /** Input props for an amount of money. */
 export const DECIMAL = { type: "number", step: "0.01", inputMode: "decimal" } as const;
 export const AMOUNT = { ...DECIMAL, className: "amount", placeholder: "0.00" } as const;
+
+/** Input props for a date, within the years `validation.ts` takes. */
+export const DATE = { type: "date", min: "1900-01-01", max: "2199-12-31" } as const;
 
 /** A typed amount as a number, or null when it isn't above zero. */
 export function positiveAmount(text: string): number | null {
@@ -144,6 +174,9 @@ export function SaveForm({
 }) {
   return (
     <form
+      // Sent before this script runs, a "dialog" form outside a dialog does nothing. Any other
+      // would reload the page and lose what was typed.
+      method="dialog"
       onSubmit={(e) => {
         e.preventDefault();
         void save(e);

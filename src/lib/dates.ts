@@ -18,6 +18,18 @@ export function localTime(value: Date | string = new Date()): string {
 }
 
 /**
+ * An instant in local time with its offset, "2026-11-30T20:15:00-05:00", for what leaves
+ * the app (CSV, MCP): it starts with the day the app shows, which UTC's may not.
+ */
+export function localISO(value: Date | string): string {
+  const d = new Date(value);
+  const offset = -d.getTimezoneOffset();
+  const [hours, minutes] = [Math.floor(Math.abs(offset) / 60), Math.abs(offset) % 60];
+  const zone = `${offset < 0 ? "-" : "+"}${pad(hours)}:${pad(minutes)}`;
+  return `${localDate(d)}T${localTime(d)}:${pad(d.getSeconds())}${zone}`;
+}
+
+/**
  * A local date + time from form inputs → an ISO instant with the offset
  * resolved. Sending the bare "YYYY-MM-DDTHH:mm" would let the server read it
  * in its own time zone instead of the user's.

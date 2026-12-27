@@ -8,12 +8,13 @@ import {
   transactionTotals,
   transactionWhere,
 } from "@/lib/transaction-search";
-import type { TransactionDTO } from "@/lib/transaction-shared";
+import { editHref, type TransactionDTO } from "@/lib/transaction-shared";
 import { formatMoney } from "@/lib/money";
 import { TransactionSearch } from "@/components/transaction-search";
 import { Page, TransactionLink, also } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Transactions" };
 
 const PAGE_SIZE = 50;
 
@@ -88,17 +89,16 @@ export default async function TransactionsPage(props: {
   });
   const days = Map.groupBy(rows.map(toTransactionDTO), dateLabel);
 
-  const query = (toPage: number) => {
+  // This list with the same filters.
+  const listHref = (toPage: number) => {
     const q = new URLSearchParams(params);
     if (toPage > 1) q.set("page", String(toPage));
-    return q.toString();
+    return q.size ? `/transactions?${q}` : "/transactions";
   };
-  // The edit page returns here with the same filters and page.
-  const back = query(page) && `?back=${encodeURIComponent(query(page))}`;
 
   const pageLink = (toPage: number, label: string) =>
     toPage >= 1 && toPage <= pages ? (
-      <Link href={`/transactions?${query(toPage)}`} className="btn-ghost">
+      <Link href={listHref(toPage)} className="btn-ghost">
         {label}
       </Link>
     ) : (
@@ -109,7 +109,7 @@ export default async function TransactionsPage(props: {
     <Page
       title="Transactions"
       actions={
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Link href="/transfers/new" className="btn-ghost">
             Transfer
           </Link>
@@ -175,7 +175,7 @@ export default async function TransactionsPage(props: {
               <TransactionLink
                 key={t.id}
                 t={t}
-                href={`/transactions/${t.id}/edit${back}`}
+                href={editHref(t.id, listHref(page))}
                 badges={
                   <>
                     {t.transferGroupId && (

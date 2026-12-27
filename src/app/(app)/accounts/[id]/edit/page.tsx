@@ -5,6 +5,7 @@ import { AccountForm } from "@/components/account-form";
 import { Page } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Edit account" };
 
 export default async function EditAccountPage(props: { params: Promise<{ id: string }> }) {
   const { id } = await props.params;

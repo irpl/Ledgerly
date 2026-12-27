@@ -1,6 +1,7 @@
 // Server-only transaction helpers.
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { containsText } from "@/lib/transaction-search";
 import type { PossibleDuplicate } from "@/lib/transaction-shared";
 
 export const TRANSACTION_INCLUDE = { account: true, category: true, vendor: true } as const;
@@ -61,10 +62,13 @@ export async function upsertVendor(
 
 /** Vendors whose name contains `search`, most used first. */
 export function listVendors(userId: string, search: string | null | undefined, take: number) {
-  const contains = search?.trim().toLowerCase() || undefined;
+  const text = search?.trim();
   return prisma.vendor.findMany({
-    where: { userId, nameNormalized: { contains } },
-    include: { defaultCategory: { select: { name: true } } },
+    where: { userId, name: text ? containsText(text) : undefined },
+    include: {
+      defaultCategory: { select: { name: true } },
+      _count: { select: { transactions: true } },
+    },
     orderBy: [{ usageCount: "desc" }, { lastUsedAt: "desc" }],
     take,
   });

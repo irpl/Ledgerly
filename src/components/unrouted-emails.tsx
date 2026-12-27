@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { FormError, options, type Option } from "@/components/fields";
+import { FormError, SelectField, type Option } from "@/components/fields";
+import { Newest } from "@/components/ui";
 import { useSend } from "@/components/use-form";
 
 type UnroutedEmail = {
@@ -28,15 +29,16 @@ function UnroutedRow({ email, users }: { email: UnroutedEmail; users: Option[] }
           {email.toAddress ? ` → ${email.toAddress}` : ""} · {email.receivedAt}
         </div>
       </div>
-      <div className="flex items-center gap-2 shrink-0">
-        <select
-          className="input py-1.5! text-xs w-auto"
+      <div className="flex items-center gap-2 w-full sm:w-auto">
+        <SelectField
+          label="Assign to user"
+          labelClass="sr-only"
+          list={users}
           value={userId}
           onChange={(e) => setUserId(e.target.value)}
-          aria-label="Assign to user"
-        >
-          {options(users)}
-        </select>
+          box="w-full sm:w-48 min-w-0"
+          className="h-7.5! px-2! text-xs"
+        />
         <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={assign}>
           {busy ? "Assigning…" : "Assign"}
         </button>
@@ -46,11 +48,19 @@ function UnroutedRow({ email, users }: { email: UnroutedEmail; users: Option[] }
   );
 }
 
-/** Admin-only: emails no user matched, with an assign-to-user action. */
-export function UnroutedEmails({ emails, users }: { emails: UnroutedEmail[]; users: Option[] }) {
+/** Admin-only: the newest of the `count` emails no user matched, with an assign-to-user action. */
+export function UnroutedEmails({
+  emails,
+  count,
+  users,
+}: {
+  emails: UnroutedEmail[];
+  count: number;
+  users: Option[];
+}) {
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold">Unrouted emails ({emails.length})</h2>
+      <h2 className="text-lg font-semibold">Unrouted emails ({count})</h2>
       <p className="text-sm text-muted max-w-2xl">
         These arrived without a matching recipient key or registered sender, so they
         belong to no one yet. Assign each to a user to run their parser rules.
@@ -60,6 +70,7 @@ export function UnroutedEmails({ emails, users }: { emails: UnroutedEmail[]; use
           <UnroutedRow key={email.id} email={email} users={users} />
         ))}
       </ul>
+      <Newest shown={emails.length} total={count} />
     </section>
   );
 }

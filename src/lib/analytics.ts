@@ -4,8 +4,14 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { localDate } from "@/lib/dates";
-import { monthLabel } from "@/lib/period";
+import {
+  monthLabel,
+  parseBudgetPeriodLabel,
+  resolveBudgetPeriod,
+  shiftBudgetPeriod,
+} from "@/lib/period";
 import { budgetsForPeriods } from "@/lib/budget-history";
+import { budgetStartDay } from "@/lib/page-data";
 import { REPORTING_CURRENCY } from "@/lib/reporting-currency";
 import { transactionWhere } from "@/lib/transaction-search";
 
@@ -157,8 +163,6 @@ export type BudgetActualRow = {
  * - budgeted = see budgetsForPeriods.
  * - spent = Σ confirmed non-transfer expenses in [start, end) on accounts in `currency`,
  *   less money back in the same category, never below zero.
- * The BudgetPeriodActual snapshot exists only in the reporting currency; other
- * currencies, and periods still to come, are worked out without being stored.
  */
 export async function budgetVsActual(
   userId: string,
@@ -193,7 +197,7 @@ export async function budgetVsActual(
     where: { userId, id: { in: ids } },
     select: { id: true, name: true },
   });
-  const rows = categories
+  return categories
     .map(({ id, name }) => ({
       categoryId: id,
       name,
@@ -202,26 +206,33 @@ export async function budgetVsActual(
       overridden: overridden.has(id),
     }))
     .sort((a, b) => b.budgeted - a.budgeted || b.spent - a.spent || a.name.localeCompare(b.name));
-  if (currency !== REPORTING_CURRENCY || start > new Date()) return rows;
+}
 
-  // Materialize the period's snapshot (mirrors the sheet's Table 3-1 history).
-  // A category with nothing budgeted or spent any more loses its row, unless the row
-  // holds an override (kept from when this period was a past one).
-  const stale = {
-    periodLabel,
-    category: { userId },
-    categoryId: { notIn: rows.map((row) => row.categoryId) },
-  };
-  await prisma.$transaction([
-    prisma.budgetPeriodActual.deleteMany({ where: { ...stale, budgetOverride: null } }),
-    prisma.budgetPeriodActual.updateMany({ where: stale, data: { budgeted: 0n, spent: 0n } }),
-    ...rows.map(({ categoryId, budgeted, spent }) =>
-      prisma.budgetPeriodActual.upsert({
-        where: { periodLabel_categoryId: { periodLabel, categoryId } },
-        update: { budgeted, spent },
-        create: { periodLabel, categoryId, budgeted, spent },
-      })
-    ),
+/** Budget vs actual for every period so far, oldest first: what /budget shows for each. */
+export async function budgetVsActualHistory(userId: string) {
+  const startDay = await budgetStartDay(userId);
+  const [spent, planned, adjusted] = await Promise.all([
+    prisma.transaction.aggregate({ where: { account: { userId } }, _min: { occurredAt: true } }),
+    prisma.budgetLineRevision.aggregate({ where: { userId }, _min: { effectivePeriod: true } }),
+    prisma.budgetPeriodActual.aggregate({
+      where: { category: { userId }, budgetOverride: { not: null } },
+      _min: { periodLabel: true },
+    }),
   ]);
-  return rows;
+  const current = resolveBudgetPeriod(startDay).label;
+  const [first] = [
+    current,
+    spent._min.occurredAt && resolveBudgetPeriod(startDay, spent._min.occurredAt).label,
+    planned._min.effectivePeriod,
+    adjusted._min.periodLabel,
+  ]
+    .filter((label) => label !== null)
+    .sort();
+  const history = [];
+  for (let label = first; label <= current; label = shiftBudgetPeriod(label, 1)) {
+    const { start, end } = parseBudgetPeriodLabel(label, startDay)!;
+    const rows = await budgetVsActual(userId, label, start, end);
+    history.push(...rows.map((row) => ({ ...row, periodLabel: label })));
+  }
+  return history;
 }

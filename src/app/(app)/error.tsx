@@ -5,10 +5,10 @@ import { RotateCcw } from "lucide-react";
 
 export default function AppError({
   error,
-  unstable_retry,
+  retry,
 }: {
   error: Error & { digest?: string };
-  unstable_retry: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
     console.error(error);
@@ -26,7 +26,7 @@ export default function AppError({
           Reference for the server log: <span className="amount">{error.digest}</span>
         </p>
       )}
-      <button onClick={() => unstable_retry()} className="btn-primary">
+      <button onClick={() => retry()} className="btn-primary">
         <RotateCcw size={16} aria-hidden />
         Try again
       </button>

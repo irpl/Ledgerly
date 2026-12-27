@@ -6,6 +6,7 @@ import { BudgetLineForm } from "@/components/budget-line-form";
 import type { AccountDTO } from "@/lib/account-shared";
 import type { BillDTO } from "@/lib/bills-shared";
 import type { BudgetLineDTO } from "@/lib/budget-shared";
+import { editHref, returnPage } from "@/lib/transaction-shared";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({}) }));
 
@@ -18,6 +19,16 @@ it("the Bills card is about the oldest unpaid date, listed or not", () => {
   const html = renderToStaticMarkup(createElement(BillsCard, { bills: [bill], today: "2026-11-23" }));
   expect(html).toMatch(/Overdue since [^<]*2020/);
   expect(html).toContain("299 more unpaid");
+});
+
+it("a transaction's form goes back to the page it was opened from, never to another site", () => {
+  for (const page of ["/review", "/transactions?q=a%26b&page=2", "/budget/c1?month=2026-11&currency=JMD"]) {
+    const { searchParams } = new URL(editHref("t1", page), "http://app");
+    expect(returnPage(searchParams.get("back"))).toBe(page);
+  }
+  for (const other of [undefined, ["/review"], "", "https://x.example", "//x.example", "/\\x.example", "/\t/x.example"]) {
+    expect(returnPage(other)).toBe("/transactions");
+  }
 });
 
 it("the budget line form offers an archived account only where the line uses it", () => {

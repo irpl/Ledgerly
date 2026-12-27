@@ -7,7 +7,13 @@
 // repeat this so the model never has to infer it. Sums are taken in minor
 // units first, so a total never picks up floating-point dust.
 import { minorToMajor } from "@/lib/money";
-import { availableCredit, payoffProgress, type AccountDTO } from "@/lib/account-shared";
+import {
+  availableCredit,
+  nextLoanPayment,
+  payoffProgress,
+  type AccountDTO,
+} from "@/lib/account-shared";
+import { localDate } from "@/lib/dates";
 import { toTransactionDTO } from "@/lib/transactions";
 
 /** Minor units → major units; null stays null. */
@@ -37,11 +43,11 @@ export function accountView(account: AccountDTO) {
       originalPrincipal: toMajor(loan.originalPrincipal),
       interestRate: loan.interestRate,
       termMonths: loan.termMonths,
-      startDate: loan.startDate,
+      startDate: loan.startDate.slice(0, 10),
       monthlyPayment: toMajor(loan.monthlyPayment),
       monthlyBudget: toMajor(loan.monthlyBudget),
       lender: loan.lender,
-      nextPaymentDate: loan.nextPaymentDate,
+      nextPaymentDate: loan.nextPaymentDate && nextLoanPayment(loan.nextPaymentDate, localDate()),
       /** 0–1; 1 means paid off. */
       payoffProgress: payoffProgress(account),
     },

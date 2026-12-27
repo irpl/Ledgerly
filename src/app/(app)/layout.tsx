@@ -7,9 +7,10 @@ import { billsDueCount } from "@/lib/bills";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // Bills overdue or due soon show as a count on Dashboard, where the Bills card is,
-  // and what is waiting there (pending transactions and unmatched emails) as one on Review. A failure here
-  // must never take the whole app down, so it falls back to no badge.
-  const userId = await getUserId();
+  // and pending transactions and unmatched emails as one on Review. A failure here must
+  // never take the whole app down, so it falls back to no badge: the page then fails by
+  // itself, inside error.tsx.
+  const userId = await getUserId().catch(() => null);
   const [billsDue, pending, emails] = userId
     ? await Promise.all([
         billsDueCount(userId).catch(() => 0),
@@ -29,8 +30,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="flex min-h-dvh">
       <SidebarNav version={APP_VERSION} badges={badges} />
-      <main className="flex-1 min-w-0 p-4 md:p-8 pb-40 md:pb-8 max-w-5xl">{children}</main>
-      <AddTransactionFab />
+      <main className="flex-1 min-w-0 p-4 md:p-8 pb-40 md:pb-8 max-w-5xl">
+        {children}
+        <AddTransactionFab />
+      </main>
       <BottomNav version={APP_VERSION} badges={badges} />
     </div>
   );

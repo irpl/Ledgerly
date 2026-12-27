@@ -7,6 +7,7 @@ import { AccountGrid } from "@/components/account-card";
 import { NoAccounts, Page, Section } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Accounts" };
 
 export default async function AccountsPage(props: {
   searchParams: Promise<{ archived?: string }>;

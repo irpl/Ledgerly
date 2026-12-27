@@ -120,8 +120,9 @@ export function BudgetActualTable({
   );
 
   const views = rows.map((row) => {
-    const noBudget = row.budgeted === 0;
-    const percent = (row.spent / row.budgeted) * 100;
+    // Set to 0 by hand is a budget of 0, not a missing one.
+    const noBudget = row.budgeted === 0 && !row.overridden;
+    const percent = row.budgeted ? (row.spent / row.budgeted) * 100 : row.spent && 100;
     const over = noBudget || row.spent > row.budgeted;
     return {
       row,
@@ -132,7 +133,7 @@ export function BudgetActualTable({
       href: `/budget/${row.categoryId}?month=${period}&currency=${currency}`,
       meter: (className: string) => (
         <Meter
-          percent={noBudget ? row.spent && 100 : percent}
+          percent={percent}
           className={`h-2 ${className}`}
           fill="rounded-full transition-[width] duration-300"
           style={{ backgroundColor: over ? CRITICAL_COLOR : LINE_COLOR, opacity: noBudget ? 0.5 : 1 }}
@@ -235,7 +236,9 @@ export function BudgetActualTable({
             <td className="p-3 text-xs font-semibold uppercase tracking-wide text-muted">Total</td>
             <td className="num-cell font-semibold">{money(budgeted)}</td>
             <td className="num-cell font-semibold">{money(spent)}</td>
-            <td className="num-cell font-semibold">{money(budgeted - spent)}</td>
+            <td className="num-cell font-semibold">
+              <BudgetLeft left={budgeted - spent} money={money} />
+            </td>
             <td className="p-3" />
           </>
         }

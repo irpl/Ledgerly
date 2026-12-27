@@ -12,16 +12,16 @@ export const CATEGORY_KIND_LABELS: Record<CategoryKindValue, string> = {
 
 export type CategoryDTO = Awaited<ReturnType<typeof loadCategories>>[number];
 
-/** Preset palette tuned for the dark surface. */
-export const CATEGORY_COLORS = [
-  "#3b82f6", // blue
-  "#059669", // green
-  "#f59e0b", // amber
-  "#ef4444", // red
-  "#8b5cf6", // violet
-  "#ec4899", // pink
-  "#14b8a6", // teal
-  "#f97316", // orange
-  "#84cc16", // lime
-  "#64748b", // slate
-] as const;
+/** Preset palette tuned for the dark surface: each color and its name. */
+export const CATEGORY_COLORS = {
+  "#3b82f6": "Blue",
+  "#059669": "Green",
+  "#f59e0b": "Amber",
+  "#ef4444": "Red",
+  "#8b5cf6": "Violet",
+  "#ec4899": "Pink",
+  "#14b8a6": "Teal",
+  "#f97316": "Orange",
+  "#84cc16": "Lime",
+  "#64748b": "Slate",
+};

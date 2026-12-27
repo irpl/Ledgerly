@@ -125,18 +125,15 @@ export function Table({
   className?: string;
   children: ReactNode;
 }) {
+  // `relative` keeps the hidden heading inside the box that scrolls, or it widens the page.
   return (
-    <div className={className}>
+    <div className={`relative ${className}`}>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-border-subtle text-left text-xs uppercase tracking-wide text-muted">
             {columns.map(([label, cell = ""]) => (
-              <th
-                key={label}
-                className={`p-3 font-semibold ${cell}`}
-                aria-label={label ? undefined : "Actions"}
-              >
-                {label}
+              <th key={label} className={`p-3 font-semibold ${cell}`}>
+                {label || <span className="sr-only">Actions</span>}
               </th>
             ))}
           </tr>
@@ -256,6 +253,12 @@ export function TransactionLink({
       </Link>
     </li>
   );
+}
+
+/** Under a list that stops before the end. */
+export function Newest({ shown, total }: { shown: number; total: number }) {
+  if (shown >= total) return null;
+  return <p className="mt-2 text-xs text-muted">Only the newest {shown} are listed.</p>;
 }
 
 /** " · extra" when there is something extra to say. */

@@ -7,6 +7,7 @@
 // unit-testable.
 import { z } from "zod";
 import { APP_VERSION } from "@/lib/version";
+import { localISO } from "@/lib/dates";
 import { AppError } from "@/lib/errors";
 import { findTool, listTools } from "@/lib/mcp/registry";
 import type { ToolContext } from "@/lib/mcp/types";
@@ -37,6 +38,7 @@ export const SERVER_INSTRUCTIONS = [
   "Conventions:",
   "- Every amount is in major units (4512.35), never cents. Each account carries its own currency;",
   "  never add figures from different currencies together.",
+  "- Times are the user's local time with its offset, so the first ten characters are the day.",
   "- Transaction amounts are signed: money out is negative, money in is positive. create_transaction takes a",
   "  positive amount plus a direction.",
   "- Moving money between the user's own accounts — including paying a credit card or loan — is a transfer,",
@@ -89,10 +91,16 @@ export function failure(id: JsonRpcId, code: number, message: string): JsonRpcRe
   return { jsonrpc: JSONRPC_VERSION, id, error: { code, message } };
 }
 
+/** Every instant a tool returns, in local time. Date-only fields must already be "YYYY-MM-DD". */
+const inLocalTime = (_key: string, value: unknown) =>
+  typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)
+    ? localISO(value)
+    : value;
+
 /** Tool results are text content; a failed call is flagged rather than thrown. */
 function toolResult(payload: unknown, isError = false) {
   return {
-    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    content: [{ type: "text", text: JSON.stringify(payload, inLocalTime, 2) }],
     ...(isError ? { isError: true } : {}),
   };
 }

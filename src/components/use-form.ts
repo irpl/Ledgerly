@@ -93,7 +93,10 @@ export function useSend({ to, refresh = true, alert = false }: SendOptions = {})
     if (window.confirm(question)) void run(url, "DELETE", undefined, fallback);
   }
 
-  return { busy, done, error, errorField, fail, attempt, run, save, confirmDelete };
+  /** Leave without saving: to the page before, or to `to` in a new tab, which has none. */
+  const cancel = () => (window.history.length > 1 ? router.back() : router.push(to ?? "/"));
+
+  return { busy, done, error, errorField, fail, attempt, run, save, confirmDelete, cancel };
 }
 
 /**
@@ -106,16 +109,17 @@ export function useForm<T extends Record<string, string>>(
   options?: SendOptions
 ) {
   const [values, setValues] = useState(initial);
-  const set = (changes: Partial<T>) => setValues((v) => ({ ...v, ...changes }));
   const request = useSend(options);
+  function set(changes: Partial<T>) {
+    setValues((v) => ({ ...v, ...changes }));
+    // "Saved." and the last error are about what was there before.
+    request.fail(null);
+  }
   const bind = (key: keyof T & string) => ({
     id: [prefix, key].filter(Boolean).join("-"),
     value: values[key],
-    onChange: (e: { target: { value: string } }) => {
-      set({ [key]: e.target.value } as unknown as Partial<T>);
-      // "Saved." and the last error are about what was typed before.
-      request.fail(null);
-    },
+    onChange: (e: { target: { value: string } }) =>
+      set({ [key]: e.target.value } as unknown as Partial<T>),
   });
   return { values, set, bind, reset: () => setValues(initial), ...request };
 }
